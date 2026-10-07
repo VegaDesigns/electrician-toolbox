@@ -2,8 +2,9 @@
 
 An offline-first React Native / Expo toolkit for helpers and experienced electricians.
 Version 0.9.4 is the bilingual field-test version, not an approved public Version 1.0 release.
-The owner has installed TestFlight build 0.9.4 (12). An approved calculator-fix update
-is being prepared; see [the current handoff](docs/PROJECT_STATE_HANDOFF.md) for exact release receipts.
+The calculator-fix update **0.9.4 (13)** built successfully and uploaded to App Store Connect
+on October 7, 2026. Apple processing and tester availability are separate checks;
+see [the current handoff](docs/PROJECT_STATE_HANDOFF.md) for exact release receipts.
 
 ## Included tools
 
@@ -123,9 +124,9 @@ candidate over it and verify retained data. See
 [Expo runtime compatibility](https://docs.expo.dev/eas-update/runtime-versions/).
 
 The `fieldtest` profile creates a store-distribution iPhone build on a separate
-`fieldtest` update channel for TestFlight. Build 0.9.4 (12) completed and the owner
-reported successful TestFlight installation. Check the handoff for subsequent build/upload
-receipts; completion does not establish external-beta approval. The existing `preview` profile still serves
+`fieldtest` update channel for TestFlight. Build 0.9.4 (13) and its App Store Connect
+upload both completed. The owner previously installed 0.9.4 (12). Check the handoff for
+exact receipts; upload completion does not establish external-beta approval. The existing `preview` profile still serves
 registered-device internal testing; `production` remains separate.
 
 Production and submission profiles exist, but field testing, release review,

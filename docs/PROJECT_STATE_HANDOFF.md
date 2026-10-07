@@ -1,6 +1,26 @@
 # Electrician Toolbox — project-state handoff
 
-## Current release candidate — calculator fraction fixes, October 7, 2026
+## Current TestFlight upload — 0.9.4 (13), calculator fraction fixes, October 7, 2026
+
+**Save, GitHub push, iPhone build and App Store Connect upload are complete.** The built application source is [e7779d6ec94c5fa672a44779690662896376b49a](https://github.com/VegaDesigns/electrician-toolbox/commit/e7779d6ec94c5fa672a44779690662896376b49a) on `fix/reliability-and-ux`. The working tree was clean at source upload. This receipt is a documentation-only follow-up to that source.
+
+| Receipt | Verified value |
+| --- | --- |
+| Build | [9cda56b4-f11a-4df9-904e-3bd7921a3c1a](https://expo.dev/accounts/brokecoderlabs/projects/electrician-toolbox/builds/9cda56b4-f11a-4df9-904e-3bd7921a3c1a) — `FINISHED` |
+| Version / iOS build / runtime | `0.9.4` / `13` / `0.9.4` |
+| Profile / distribution / update channel | `fieldtest` / `STORE` / `fieldtest` |
+| Identity | `com.brokecoderlabs.electriciantoolbox`; Apple app `6817173668` |
+| Build created / completed | October 7, 2026, 23:34:04 UTC / 23:39:22 UTC |
+| Submission | [42dd7afb-27e9-4117-b253-92eb5c64e88a](https://expo.dev/accounts/brokecoderlabs/projects/electrician-toolbox/submissions/42dd7afb-27e9-4117-b253-92eb5c64e88a) — `FINISHED`, exact build above |
+| Submission created / completed | October 7, 2026, 23:40:34 UTC / 23:40:50 UTC |
+
+Existing remote signing and submission credentials were reused; none were created, revoked or changed. Apple profile validation returned 401 during preparation, but EAS accepted the saved signing profile, completed the build, and subsequently completed the upload with the existing API key. Do not treat the earlier validation warning as an upload failure.
+
+The first submission-scheduling attempt with testing notes was rejected because Expo restricted the `changelog` parameter to Enterprise plans. Retrying the same exact binary without notes succeeded; no plan upgrade or second build was requested. No groups/invitations were created and no public App Store submission, external-beta review request or OTA update was sent. Apple processing, build assignment/availability for testers, beta review and actual installation are **not verified** by a successful upload receipt.
+
+Next: once Apple makes this build available, update Electrician Toolbox from TestFlight and confirm **0.9.4 (13)**. Recheck both calculator sequences below, long-entry/caret behavior, and existing saved data. Do not delete the installed app as a routine update step. Testing notes can be entered manually in App Store Connect if needed: confirm the fraction stays visible after `in`, and that replacing `1/2` with `.5` leaves no hidden space.
+
+### Approved scope and validation
 
 **Read this section before historical entries.** The owner reviewed the local fixes and approved saving, pushing and uploading a new TestFlight build. Use the active `Documents/Coding/ElectricianToolbox` checkout, branch `fix/reliability-and-ux`, and existing `fieldtest` build/submit profiles. App version/runtime remains `0.9.4`; EAS assigns a new remote iOS build number. No merge to main, OTA publication, public App Store release, new tester invitation or security-credential change is included.
 
