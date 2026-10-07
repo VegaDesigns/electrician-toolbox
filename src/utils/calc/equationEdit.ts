@@ -24,6 +24,15 @@ export function editEquationKey(edit: EquationEdit, key: CalcKey): EquationEdit 
   if (key === "⌫") {
     const selection = clampSelection(edit.text, edit.selection);
     if (selection.start === selection.end) selection.start = Math.max(0, selection.start - 1);
+    const removed = edit.text.slice(selection.start, selection.end);
+    const before = edit.text.slice(0, selection.start);
+    const after = edit.text.slice(selection.end);
+    // Remove only the separator owned by a deleted mixed fraction: its final
+    // numerator digit after backspacing, or a complete fraction selected at once.
+    // Keep the space if any numerator/denominator remains to the right.
+    if (/\d $/.test(before) && /^(?:\d|\d+\/\d+)$/.test(removed) && !/^[\d./]/.test(after)) {
+      selection.start -= 1;
+    }
     return replaceSelection({ ...edit, selection }, "");
   }
   const inserted = key === "IN" ? "in" : key === "FT" ? "ft"

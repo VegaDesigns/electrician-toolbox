@@ -478,9 +478,12 @@ export function pressKey(prev: CalcState, key: CalcKey): CalcState {
 
   if (key === "⌫") {
     if (state.buffer.length > 0) {
+      // Once the denominator and slash are gone, the final numerator digit
+      // owns the mixed-number separator. Remove both so decimal entry can resume.
+      const removeCount = /^\d+ \d$/.test(state.buffer) ? 2 : 1;
       return {
         ...state,
-        buffer: state.buffer.slice(0, -1),
+        buffer: state.buffer.slice(0, -removeCount),
       };
     }
 

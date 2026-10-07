@@ -1,5 +1,26 @@
 # Electrician Toolbox — project-state handoff
 
+## Current release candidate — calculator fraction fixes, October 7, 2026
+
+**Read this section before historical entries.** The owner reviewed the local fixes and approved saving, pushing and uploading a new TestFlight build. Use the active `Documents/Coding/ElectricianToolbox` checkout, branch `fix/reliability-and-ux`, and existing `fieldtest` build/submit profiles. App version/runtime remains `0.9.4`; EAS assigns a new remote iOS build number. No merge to main, OTA publication, public App Store release, new tester invitation or security-credential change is included.
+
+- `src/components/workpad/CalcDisplay.tsx`: normal keypad entry is painted from the actual equation using a passive text layer while the persistent native input retains tap-to-caret editing. This addresses the iPhone report that the selected fraction disappeared visually after `in` although arithmetic retained it. Mirrors are hidden from accessibility; display geometry and fast-entry sizing remain stable.
+- `src/utils/calc/engine.ts` and `equationEdit.ts`: deleting the final mixed-fraction digit also removes its separator, so `5ft - 32 1/2`, three backspaces, then `.5` becomes `5ft - 32.5` without a hidden space. Normal keypad and cursor-edit paths are covered without removing unrelated spacing.
+- `entry.test.ts`, `equationEdit.test.ts` and `scripts/check-web.cjs`: regressions cover fraction/unit visibility, decimal correction, selected fractions, cursor editing, real tap-through, long rapid entry and a fresh history result for each calculation. Browser checks passed at 320×667, 390×844 and 440×956. ESLint, TypeScript and all **208 tests** passed again before saving. An independent read-only review found no field-test release blocker.
+- Expected checks: `153.5 - 138 3/8in = 15.125in`; corrected `5ft - 32.5 = 27.5in`. Owner preview acceptance is recorded; recheck the newly installed iPhone binary for fraction visibility, caret positioning and retained saved work. Browser checks are not proof of UIKit behavior. Public-release, electrical-review and monetization gates are unchanged.
+
+Previous binary verified with EAS: [0.9.4 (12)](https://expo.dev/accounts/brokecoderlabs/projects/electrician-toolbox/builds/2ed5a4ff-f8b3-4ec2-8934-74f60a7d0266), `FINISHED`, `fieldtest` / `STORE`, bundle `com.brokecoderlabs.electriciantoolbox`, source `fee667cb42bc278283ed4df823ba6f0a89d20338`, completed September 29, 2026 at 02:22:23 UTC. The owner subsequently reported successful TestFlight upload and installation. This supersedes the historical signing-blocked status below. Record the new exact build and submission receipts after they complete; do not call a queued build installable.
+
+The previous submission was also verified live: `08139870-398e-4a88-9a5b-d540ca115f0b`, `FINISHED` September 29 at 02:31:18 UTC, for that exact build and Apple app ID `6817173668`. `eas.json` now pins this verified existing Apple app ID in the `fieldtest` submission profile for repeatable non-interactive uploads. This is a non-secret app identifier, not an API key. Reuse the existing remote submission credential; do not generate/revoke credentials automatically.
+
+## Local project organization — current location
+
+The owner-approved active checkout is now **Documents → Coding → ElectricianToolbox** under the owner's Windows user profile (`%USERPROFILE%\Documents\Coding\ElectricianToolbox`). Open this folder in VS Code and run all development/build commands here. The entire standalone repository, Git history, installed dependencies and local files were moved intact; branch `fix/reliability-and-ux` and starting commit `fee667c` were preserved. Older archived checkout folders were left untouched. Do not use them for new work.
+
+This is a local organization change, not an app rename or release. Bundle identifier, Expo project, app version, source behavior and installed phone data are unchanged. Old machine-specific handoff paths were replaced with portable repository-relative links; earlier Git commits can still contain the original paths. TestFlight remains at the owner-assisted signing step recorded below. No build, upload or GitHub push is part of this organization pass.
+
+Post-move verification: ESLint, TypeScript and all 201 tests pass from the new folder; Git HEAD and remote are unchanged. VS Code was opened on ElectricianToolbox. The old Expo Go process was stopped normally and restarted from the new location with a cleared cache on port 8081; its status endpoint returned HTTP 200. Only README.md and this handoff have uncommitted documentation edits. No application source changes were needed.
+
 ## Current checkpoint — 0.9.4 saved; TestFlight signing needs owner — September 28, 2026
 
 The bilingual source was committed and pushed successfully as [6790a5928c14f455a702d43df548e0eaf26a176a](https://github.com/VegaDesigns/electrician-toolbox/commit/6790a5928c14f455a702d43df548e0eaf26a176a) on `fix/reliability-and-ux`. GitHub verification confirmed the connected account owns this repository; the remote branch matched the starting commit before the push. The repository is public; no personal tester contact or signing secrets were added.
@@ -51,7 +72,7 @@ Coworker distribution was requested as guidance only. Recommend a separate store
 
 ## Version 1 launch groundwork — September 28, 2026 (local 0.9.3, not released)
 
-**Read this section before historical entries.** Authoritative checkout: `C:/Users/Cr_Ve/Documents/Codex/2026-09-13/i-am-looking-to-polish-up-2/work/electrician-toolbox`, branch `fix/reliability-and-ux`. The August checkout is not the baseline. This pass preserves the earlier uncommitted calculator, Undo and bending improvements and adds release groundwork. Local app/package version is **0.9.3**, not a declaration that public Version 1.0 is ready. No commit, push, native build, upload, TestFlight invitation, OTA publication or public submission was performed in this pass. The last installed-build receipt remains **0.9.2 (8)** below and does not include these changes.
+**Read this section before historical entries.** Authoritative checkout: `Documents/Coding/ElectricianToolbox (under the owner's user profile)`, branch `fix/reliability-and-ux`. The August checkout is not the baseline. This pass preserves the earlier uncommitted calculator, Undo and bending improvements and adds release groundwork. Local app/package version is **0.9.3**, not a declaration that public Version 1.0 is ready. No commit, push, native build, upload, TestFlight invitation, OTA publication or public submission was performed in this pass. The last installed-build receipt remains **0.9.2 (8)** below and does not include these changes.
 
 ### Approved scope and decisions
 
@@ -104,7 +125,7 @@ Next: user tests these two changes through the existing Expo Go session (`exp://
 
 ## Local field-test polish — September 19, 2026 (not released)
 
-**Use the current 0.9.2 checkout:** `C:/Users/Cr_Ve/Documents/Codex/2026-09-13/i-am-looking-to-polish-up-2/work/electrician-toolbox`, branch `fix/reliability-and-ux`, starting HEAD `2fcb320f976ca9318c759970330f49be20abac83`. The August 20 `electrician-toolbox-review` checkout is older and must not be used as the baseline. Its earlier local edits were left untouched. The preview on port 8081 was switched to this current checkout.
+**Use the current 0.9.2 checkout:** `Documents/Coding/ElectricianToolbox (under the owner's user profile)`, branch `fix/reliability-and-ux`, starting HEAD `2fcb320f976ca9318c759970330f49be20abac83`. The August 20 `electrician-toolbox-review` checkout is older and must not be used as the baseline. Its earlier local edits were left untouched. The preview on port 8081 was switched to this current checkout.
 
 The following changes are local and awaiting the user's review; no commit, push, update publication, version bump or new phone build was made. The installed-release receipt remains **0.9.2 (8)** below; these preview changes are not in that build.
 
@@ -130,7 +151,7 @@ Next objective: user reviews these fixes against phone field notes, then decides
 
 ## Current repair checkpoint — September 14, 2026
 
-The Studio/Jobsite appearance milestone is accepted on main at `cd7fc24`. Current repairs are isolated on `fix/reliability-and-ux`, based on that commit. They have not been merged into main. The current checkout is `C:/Users/Cr_Ve/Documents/Codex/2026-09-13/i-am-looking-to-polish-up-2/work/electrician-toolbox`.
+The Studio/Jobsite appearance milestone is accepted on main at `cd7fc24`. Current repairs are isolated on `fix/reliability-and-ux`, based on that commit. They have not been merged into main. The current checkout is `Documents/Coding/ElectricianToolbox (under the owner's user profile)`.
 
 The repair addresses keypad measurement scaling, signed zero-foot input, load/save recovery, previous-board access, list navigation/Undo/sharing, Fill Guide draft preservation, complete Trade Talk browsing, adaptable home cards, shared headers/icons/fields, and tap targets. The scope excludes Ohm's law, movable widgets, billing, and account sync.
 
@@ -182,7 +203,7 @@ README has been updated to describe the implemented tools and the 0.9.1 field-te
 
 | Item | Current value |
 | --- | --- |
-| Local repository | `C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review` |
+| Local repository | `archived August checkout (not active)` |
 | Git remote | [VegaDesigns/electrician-toolbox](https://github.com/VegaDesigns/electrician-toolbox) |
 | Working branch | `feature/home-navigation` |
 | Bending release source | [d0bf3852e70254754e4d757877f114c9113e0c98](https://github.com/VegaDesigns/electrician-toolbox/commit/d0bf3852e70254754e4d757877f114c9113e0c98) — Add polished Bending Suite and prepare 0.9.1 field-test release |
@@ -208,14 +229,14 @@ Expo SDK 57 / React Native 0.86.2 / React 19.2.3 / TypeScript. Expo Router provi
 
 | Layer | Responsibility and entry points |
 | --- | --- |
-| Navigation | [app/_layout.tsx](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/app/_layout.tsx) wraps routes with gesture handling, safe-area support and a light status bar. Native back-swipe gestures are disabled. |
-| Toolbox home | [src/screens/home/HomeScreen.tsx](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/home/HomeScreen.tsx) presents square tool tiles. Features stay separate behind their own routes. |
-| Feature screens | [src/screens/](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens) owns each tool’s UI and local screen state. |
-| Reusable UI | [src/components/](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/components) contains Workpad components and shared Fill Guide controls. |
-| Calculation/domain logic | [src/utils/](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/utils) contains independently testable calculation, formatting, validation and list models. |
-| Persistence | [src/utils/storage/](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/utils/storage) uses AsyncStorage. Bending currently manages its own storage inside SuiteScreen. |
-| Styling | [src/theme/color.ts](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/theme/color.ts) and [src/theme/effect.ts](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/theme/effect.ts) provide shared colors and raised/recessed effects; feature style files compose them. |
-| Build and checks | [package.json](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/package.json), [app.json](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/app.json), [eas.json](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/eas.json) and [.github/workflows/ci.yml](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/.github/workflows/ci.yml). |
+| Navigation | [app/_layout.tsx](../app/_layout.tsx) wraps routes with gesture handling, safe-area support and a light status bar. Native back-swipe gestures are disabled. |
+| Toolbox home | [src/screens/home/HomeScreen.tsx](../src/screens/home/HomeScreen.tsx) presents square tool tiles. Features stay separate behind their own routes. |
+| Feature screens | [src/screens/](../src/screens) owns each tool’s UI and local screen state. |
+| Reusable UI | [src/components/](../src/components) contains Workpad components and shared Fill Guide controls. |
+| Calculation/domain logic | [src/utils/](../src/utils) contains independently testable calculation, formatting, validation and list models. |
+| Persistence | [src/utils/storage/](../src/utils/storage) uses AsyncStorage. Bending currently manages its own storage inside SuiteScreen. |
+| Styling | [src/theme/color.ts](../src/theme/color.ts) and [src/theme/effect.ts](../src/theme/effect.ts) provide shared colors and raised/recessed effects; feature style files compose them. |
+| Build and checks | [package.json](../package.json), [app.json](../app.json), [eas.json](../eas.json) and [.github/workflows/ci.yml](../.github/workflows/ci.yml). |
 
 The inspected implementation uses local domain logic and on-device storage, not a shared server-backed data model. Accounts, cross-device sync, subscriptions/paywalls and the proposed AI code-reference tool are not implemented in this working state.
 
@@ -223,16 +244,16 @@ The inspected implementation uses local domain logic and on-device storage, not 
 
 | User-facing tool | Route | Screen |
 | --- | --- | --- |
-| Workpad | `/workpad` | [src/screens/workpad/WorkpadScreen.tsx](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/workpad/WorkpadScreen.tsx) |
-| Panel Colors | `/panel-colors` | [src/screens/panelColors/PanelColorsScreen.tsx](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/panelColors/PanelColorsScreen.tsx) |
-| Jobsite Lists | `/job-board` | [src/screens/jobBoard/MaterialListsScreen.tsx](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/jobBoard/MaterialListsScreen.tsx) |
-| Fill Guide — conduit | `/conduit-fill` | [src/screens/conduitFill/ConduitFillScreen.tsx](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/conduitFill/ConduitFillScreen.tsx) |
-| Fill Guide — box | `/box-fill` | [src/screens/boxFill/BoxFillScreen.tsx](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/boxFill/BoxFillScreen.tsx) |
-| Wire Guide | `/wire-guide` | [src/screens/wireGuide/WireGuideScreen.tsx](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/wireGuide/WireGuideScreen.tsx) |
-| Trade Talk | `/trade-talk` | [src/screens/tradeTalk/TradeTalkScreen.tsx](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/tradeTalk/TradeTalkScreen.tsx) |
-| Bending | `/bending` | [src/screens/bending/SuiteScreen.tsx](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/bending/SuiteScreen.tsx) |
+| Workpad | `/workpad` | [src/screens/workpad/WorkpadScreen.tsx](../src/screens/workpad/WorkpadScreen.tsx) |
+| Panel Colors | `/panel-colors` | [src/screens/panelColors/PanelColorsScreen.tsx](../src/screens/panelColors/PanelColorsScreen.tsx) |
+| Jobsite Lists | `/job-board` | [src/screens/jobBoard/MaterialListsScreen.tsx](../src/screens/jobBoard/MaterialListsScreen.tsx) |
+| Fill Guide — conduit | `/conduit-fill` | [src/screens/conduitFill/ConduitFillScreen.tsx](../src/screens/conduitFill/ConduitFillScreen.tsx) |
+| Fill Guide — box | `/box-fill` | [src/screens/boxFill/BoxFillScreen.tsx](../src/screens/boxFill/BoxFillScreen.tsx) |
+| Wire Guide | `/wire-guide` | [src/screens/wireGuide/WireGuideScreen.tsx](../src/screens/wireGuide/WireGuideScreen.tsx) |
+| Trade Talk | `/trade-talk` | [src/screens/tradeTalk/TradeTalkScreen.tsx](../src/screens/tradeTalk/TradeTalkScreen.tsx) |
+| Bending | `/bending` | [src/screens/bending/SuiteScreen.tsx](../src/screens/bending/SuiteScreen.tsx) |
 
-Legacy caution: [app/previous-job-board.tsx](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/app/previous-job-board.tsx) still exposes [src/screens/jobBoard/JobBoardScreen.tsx](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/jobBoard/JobBoardScreen.tsx). That older board is not the active Jobsite Lists experience. Its route/storage have not been removed in this milestone.
+Legacy caution: [app/previous-job-board.tsx](../app/previous-job-board.tsx) still exposes [src/screens/jobBoard/JobBoardScreen.tsx](../src/screens/jobBoard/JobBoardScreen.tsx). That older board is not the active Jobsite Lists experience. Its route/storage have not been removed in this milestone.
 
 ### Bending data flow
 
@@ -262,34 +283,34 @@ This covers the whole bending milestone relative to 32b0815, including release m
 
 | File | Change |
 | --- | --- |
-| [app/bending.tsx](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/app/bending.tsx) | Route now loads SuiteScreen instead of the placeholder. |
-| [src/screens/home/HomeScreen.tsx](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/home/HomeScreen.tsx) | Bending tile changed from COMING SOON to NEW; subtitle is “Bend marks and pipe layouts.” |
-| [package.json](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/package.json) | Version 0.9.1; added react-native-svg 15.15.4 and bending tests to the explicit test script. |
-| [package-lock.json](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/package-lock.json) | Dependency lock changes for SVG support; root version 0.9.1. |
+| [app/bending.tsx](../app/bending.tsx) | Route now loads SuiteScreen instead of the placeholder. |
+| [src/screens/home/HomeScreen.tsx](../src/screens/home/HomeScreen.tsx) | Bending tile changed from COMING SOON to NEW; subtitle is “Bend marks and pipe layouts.” |
+| [package.json](../package.json) | Version 0.9.1; added react-native-svg 15.15.4 and bending tests to the explicit test script. |
+| [package-lock.json](../package-lock.json) | Dependency lock changes for SVG support; root version 0.9.1. |
 
-Additional release changes: [app.json](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/app.json) sets app version 0.9.1 (and therefore the appVersion-policy update runtime); [README.md](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/README.md) now describes the current tools instead of the old placeholder.
+Additional release changes: [app.json](../app.json) sets app version 0.9.1 (and therefore the appVersion-policy update runtime); [README.md](../README.md) now describes the current tools instead of the old placeholder.
 
 ### Added files
 
 | File | Responsibility |
 | --- | --- |
-| [src/screens/bending/SuiteScreen.tsx](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/bending/SuiteScreen.tsx) | Seven workflows, measurement sheets, settings, Help, copy and saved drafts. |
-| [src/screens/bending/StubPreview.tsx](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/bending/StubPreview.tsx) | Approved 90° preview, fixed-mark animation and compact equation. |
-| [src/screens/bending/BendPreview.tsx](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/bending/BendPreview.tsx) | Shared non-stub controls, guide steps, result, copy, optional end-mark strip and notices. |
-| [src/screens/bending/BendDiagram.tsx](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/bending/BendDiagram.tsx) | Other six pipe diagrams, dimensions, hollow ends, shading and highlighted guide marks. |
-| [src/screens/bending/previewStyles.ts](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/bending/previewStyles.ts) | Shared preview appearance used by both stub and non-stub screens. |
-| [src/screens/bending/suiteStyles.ts](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/bending/suiteStyles.ts) | Screen, card, input and modal styles. |
-| [src/utils/bending/bending.ts](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/utils/bending/bending.ts) | Measurement parsing/formatting, defaults, supported bends and calculation rules. |
-| [src/utils/bending/stubPreviewGeometry.ts](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/utils/bending/stubPreviewGeometry.ts) | Fixed material-point geometry for the stub animation. |
-| [src/utils/bending/presentation.ts](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/utils/bending/presentation.ts) | Four-step presentation models, summary wording and concise notices. |
-| [src/utils/bending/bending.test.ts](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/utils/bending/bending.test.ts) | Calculation and input regression coverage. |
-| [src/utils/bending/geometry.test.ts](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/utils/bending/geometry.test.ts) | Stub anchor/bounds, ideal geometry and guide-content/order regressions. |
-| [docs/bending-methods.md](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/docs/bending-methods.md) | Sources, method assumptions, diagram limitations and native-SVG lessons. |
-| [docs/PROJECT_STATE_HANDOFF.md](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/docs/PROJECT_STATE_HANDOFF.md) | Project handoff and release/build record. |
+| [src/screens/bending/SuiteScreen.tsx](../src/screens/bending/SuiteScreen.tsx) | Seven workflows, measurement sheets, settings, Help, copy and saved drafts. |
+| [src/screens/bending/StubPreview.tsx](../src/screens/bending/StubPreview.tsx) | Approved 90° preview, fixed-mark animation and compact equation. |
+| [src/screens/bending/BendPreview.tsx](../src/screens/bending/BendPreview.tsx) | Shared non-stub controls, guide steps, result, copy, optional end-mark strip and notices. |
+| [src/screens/bending/BendDiagram.tsx](../src/screens/bending/BendDiagram.tsx) | Other six pipe diagrams, dimensions, hollow ends, shading and highlighted guide marks. |
+| [src/screens/bending/previewStyles.ts](../src/screens/bending/previewStyles.ts) | Shared preview appearance used by both stub and non-stub screens. |
+| [src/screens/bending/suiteStyles.ts](../src/screens/bending/suiteStyles.ts) | Screen, card, input and modal styles. |
+| [src/utils/bending/bending.ts](../src/utils/bending/bending.ts) | Measurement parsing/formatting, defaults, supported bends and calculation rules. |
+| [src/utils/bending/stubPreviewGeometry.ts](../src/utils/bending/stubPreviewGeometry.ts) | Fixed material-point geometry for the stub animation. |
+| [src/utils/bending/presentation.ts](../src/utils/bending/presentation.ts) | Four-step presentation models, summary wording and concise notices. |
+| [src/utils/bending/bending.test.ts](../src/utils/bending/bending.test.ts) | Calculation and input regression coverage. |
+| [src/utils/bending/geometry.test.ts](../src/utils/bending/geometry.test.ts) | Stub anchor/bounds, ideal geometry and guide-content/order regressions. |
+| [docs/bending-methods.md](../docs/bending-methods.md) | Sources, method assumptions, diagram limitations and native-SVG lessons. |
+| [docs/PROJECT_STATE_HANDOFF.md](../docs/PROJECT_STATE_HANDOFF.md) | Project handoff and release/build record. |
 
 ### Removed placeholder files
 
-The old tracked files `C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/bending/BendingScreen.tsx` and `C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/src/screens/bending/styles.ts` were the coming-soon implementation. Their replacement is intentional; their prior versions remain in Git.
+The old tracked files `src/screens/bending/BendingScreen.tsx` and `src/screens/bending/styles.ts` were the coming-soon implementation. Their replacement is intentional; their prior versions remain in Git.
 
 No other widget implementation was modified by the latest bending UI rollout.
 
@@ -308,7 +329,7 @@ No other widget implementation was modified by the latest bending UI rollout.
 
 ### Seven bend workflows
 
-These describe the implementation, not a guarantee of physical fit. See [docs/bending-methods.md](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/docs/bending-methods.md) before changing a rule.
+These describe the implementation, not a guarantee of physical fit. See [docs/bending-methods.md](../docs/bending-methods.md) before changing a rule.
 
 | Workflow | Rule/meaning that must remain intact |
 | --- | --- |
@@ -419,7 +440,7 @@ Known bundled Node directory:
 Local commands, from the repository:
 
 ```powershell
-Set-Location "C:\Users\Cr_Ve\Documents\Codex\2026-08-20\i-am-looking-to-polish-out\work\electrician-toolbox-review"
+Set-Location "$env:USERPROFILE\Documents\Coding\ElectricianToolbox"
 npm run check
 npx expo start --go --lan --port 8081
 ```
@@ -428,7 +449,7 @@ If Metro is already running, reuse it rather than start a competing server. Chec
 
 Expo Go requires an app version compatible with the project’s Expo SDK. Reloading Expo Go/local web preview is not the same as updating an installed internal-distribution app.
 
-[eas.json](C:/Users/Cr_Ve/Documents/Codex/2026-08-20/i-am-looking-to-polish-out/work/electrician-toolbox-review/eas.json) has internal `preview` distribution on the preview channel and a separate production profile/channel. App runtime policy is currently `appVersion`. This release bumps the app/runtime from 0.9.0 to 0.9.1 for the newly added native SVG dependency, while preserving the bundle ID and existing device data. Do not publish this native-dependent JavaScript as an OTA update to old 0.9.0 binaries. See [Expo runtime compatibility](https://docs.expo.dev/eas-update/runtime-versions/).
+[eas.json](../eas.json) has internal `preview` distribution on the preview channel and a separate production profile/channel. App runtime policy is currently `appVersion`. This release bumps the app/runtime from 0.9.0 to 0.9.1 for the newly added native SVG dependency, while preserving the bundle ID and existing device data. Do not publish this native-dependent JavaScript as an OTA update to old 0.9.0 binaries. See [Expo runtime compatibility](https://docs.expo.dev/eas-update/runtime-versions/).
 
 This checkpoint is approved for commit/push and an internal preview build. No production-channel update, TestFlight submission or App Store submission is part of this request.
 

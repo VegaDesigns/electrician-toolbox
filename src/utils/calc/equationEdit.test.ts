@@ -47,3 +47,46 @@ test("rapid editor keystrokes retain every digit at a middle caret", () => {
   assert.equal(draft.text, `1${"3".repeat(30)}in - 2in`);
   assert.equal(draft.selection.start, 31);
 });
+
+test("backspacing a mixed fraction leaves the caret ready for a decimal", () => {
+  for (const fraction of ["1/2", "13/16"]) {
+    for (const suffix of ["", "in"]) {
+      let draft = editEquationFraction(at(`5ft - 32${suffix}`, 8), fraction);
+      for (let remaining = fraction.length - 1; remaining >= 0; remaining--) {
+        draft = editEquationKey(draft, "⌫");
+        const prefix = `5ft - 32${remaining ? ` ${fraction.slice(0, remaining)}` : ""}`;
+        assert.deepEqual(draft, at(`${prefix}${suffix}`, prefix.length));
+      }
+      draft = editEquationKey(editEquationKey(draft, "."), "5");
+      assert.deepEqual(draft, at(`5ft - 32.5${suffix}`, 10));
+      const parsed = parseSmartExpression(draft.text);
+      assert.ok(parsed.ok);
+      if (parsed.ok) assert.deepEqual(parsed.result, { kind: "measure", inches: 27.5 });
+    }
+  }
+});
+
+test("deleting a selected mixed fraction removes only its separator", () => {
+  assert.deepEqual(editEquationKey(at("32 13/16in + 4in", 3, 8), "⌫"), at("32in + 4in", 2));
+  assert.deepEqual(editEquationKey(at("32 13/16in + 4in", 3, 8), "4"), at("32 4in + 4in", 4));
+  assert.deepEqual(editEquationFraction(at("32 13/16in + 4in", 3, 8), "1/2"), at("32 1/2in + 4in", 6));
+  assert.deepEqual(editEquationKey(at("5ft 3 1in", 7), "⌫"), at("5ft 3in", 5));
+});
+
+test("fraction deletion preserves other digit boundaries and measurement spacing", () => {
+  assert.deepEqual(editEquationKey(at("32 1/2in", 4), "⌫"), at("32 /2in", 3));
+  assert.deepEqual(editEquationKey(at("32 12in", 4), "⌫"), at("32 2in", 3));
+  assert.deepEqual(editEquationKey(at("32 1.5in", 4), "⌫"), at("32 .5in", 3));
+  assert.deepEqual(editEquationKey(at("5ft 3in", 5), "⌫"), at("5ft in", 4));
+  assert.deepEqual(editEquationKey(at("5ft - 3in", 7), "⌫"), at("5ft - in", 6));
+  assert.deepEqual(editEquationKey(at("32  1in", 5), "⌫"), at("32  in", 4));
+});
+
+test("inserting a fraction and inches preserves the reported subtraction", () => {
+  let draft = editEquationFraction(at("153.5 - 138", 11), "3/8");
+  draft = editEquationKey(draft, "IN");
+  assert.deepEqual(draft, at("153.5 - 138 3/8in", 17));
+  const parsed = parseSmartExpression(draft.text);
+  assert.ok(parsed.ok);
+  if (parsed.ok) assert.deepEqual(parsed.result, { kind: "measure", inches: 15.125 });
+});

@@ -1,9 +1,9 @@
 # Electrician Toolbox
 
 An offline-first React Native / Expo toolkit for helpers and experienced electricians.
-Version 0.9.3 is a local launch-readiness checkpoint, not an approved public Version 1.0 release.
-The current phone installation remains 0.9.2 (8); no new build, upload, commit or push
-was made during this preparation pass.
+Version 0.9.4 is the bilingual field-test version, not an approved public Version 1.0 release.
+The owner has installed TestFlight build 0.9.4 (12). An approved calculator-fix update
+is being prepared; see [the current handoff](docs/PROJECT_STATE_HANDOFF.md) for exact release receipts.
 
 ## Included tools
 
@@ -59,6 +59,10 @@ recorded in docs/PROJECT_STATE_HANDOFF.md.
 
 ## Local development
 
+On the owner's computer, open **Documents → Coding → ElectricianToolbox** in VS Code.
+This is the active project folder; older archived checkouts are not the development baseline.
+The folder location does not change the app's name or identity.
+
 Requires Node.js 22.13 or newer and npm.
 
 ```bash
@@ -78,8 +82,8 @@ npm run check
 npm run doctor
 ```
 
-The first command runs ESLint, TypeScript and the automated suite. All 175 tests,
-ESLint and TypeScript passed at this checkpoint, including restore-notice dismissal.
+The first command runs ESLint, TypeScript and the automated suite. All 208 tests,
+ESLint and TypeScript passed for the October 7 calculator-fix candidate.
 Expo Doctor passed 21/21 with compatible SDK 57
 maintenance patches. Browser checks and outstanding native acceptance are documented
 in [the reliability test plan](docs/RELIABILITY_TEST_PLAN.md).
@@ -118,10 +122,10 @@ Do not delete the existing app as a routine update step. Install the new compati
 candidate over it and verify retained data. See
 [Expo runtime compatibility](https://docs.expo.dev/eas-update/runtime-versions/).
 
-The new `fieldtest` profile prepares a store-distribution iPhone build on a separate
-`fieldtest` update channel for TestFlight. Its build/submit configuration exists, but
-no build or upload was performed. External invitations, required beta review and
-test results remain real-world tasks. The existing `preview` profile still serves
+The `fieldtest` profile creates a store-distribution iPhone build on a separate
+`fieldtest` update channel for TestFlight. Build 0.9.4 (12) completed and the owner
+reported successful TestFlight installation. Check the handoff for subsequent build/upload
+receipts; completion does not establish external-beta approval. The existing `preview` profile still serves
 registered-device internal testing; `production` remains separate.
 
 Production and submission profiles exist, but field testing, release review,

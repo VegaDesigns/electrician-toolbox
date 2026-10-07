@@ -67,6 +67,8 @@ export default function CalcDisplay({
   const { theme: { colors } } = useAppTheme();
 
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [equationFocused, setEquationFocused] = useState(false);
+  const equationMirrorRef = useRef<ScrollView>(null);
   const entryRef = useRef<ScrollView>(null);
   const entryWidth = useRef(0);
   const naturalWidth = useRef(0);
@@ -79,6 +81,7 @@ export default function CalcDisplay({
     followFrame.current = requestAnimationFrame(() => {
       followFrame.current = null;
       entryRef.current?.scrollToEnd({ animated: false });
+      equationMirrorRef.current?.scrollToEnd({ animated: false });
       // Browsers do not follow selection updates on an unfocused input. Keep
       // normal keypad entry at the trailing digit without stealing edit focus.
       if (Platform.OS === "web" && inputRef.current && !inputRef.current.isFocused()) {
@@ -87,7 +90,7 @@ export default function CalcDisplay({
       }
     });
   }, [inputRef]);
-  useEffect(followLatest, [expression, primary, hasResult, compact, followLatest]);
+  useEffect(followLatest, [expression, primary, hasResult, compact, equationFocused, followLatest]);
   useEffect(() => () => {
     if (followFrame.current !== null) cancelAnimationFrame(followFrame.current);
   }, []);
@@ -106,6 +109,9 @@ export default function CalcDisplay({
       ? cleanExpression
       : "0";
   const scale = Math.max(minimumSize / baseSize, fittedScale);
+  const equationTextStyle = hasResult
+    ? styles.completedEquation
+    : [styles.liveEquation, { fontSize: baseSize * scale, letterSpacing: -1.5 * scale }];
 
   return (
     <View style={[styles.display, compact && styles.displayCompact]}>
@@ -128,8 +134,11 @@ export default function CalcDisplay({
 
       <View style={[styles.valueArea, compact && styles.valueAreaCompact]}
         onLayout={event => { entryWidth.current = event.nativeEvent.layout.width - 4; fitMeasuredText(); }}>
-        {/* One persistent native field gives real caret placement, selection,
-            paste and horizontal caret following, without a second keyboard. */}
+        <View style={hasResult ? styles.completedEquationFrame
+          : [styles.liveEquationFrame, compact && styles.liveEquationCompactFrame]}>
+        {/* Keep the native field mounted so the original tap places the caret.
+            Ordinary keypad entry is painted from the same expression with Text:
+            native font/selection updates must not hide part of a mixed fraction. */}
         <TextInput
           ref={inputRef}
           accessibilityLabel={t("Equation")}
@@ -138,7 +147,7 @@ export default function CalcDisplay({
           placeholder={hasResult ? "" : "0"}
           placeholderTextColor={colors.text}
           selectionColor={colors.primary}
-          selection={selection ?? { start: expression.length, end: expression.length }}
+          selection={equationFocused ? selection : { start: expression.length, end: expression.length }}
           showSoftInputOnFocus={false}
           inputMode="none"
           autoCorrect={false}
@@ -146,18 +155,35 @@ export default function CalcDisplay({
           spellCheck={false}
           multiline={false}
           returnKeyType="done"
-          onFocus={onBeginEdit}
+          onFocus={() => { onBeginEdit(); setEquationFocused(true); }}
+          onBlur={() => setEquationFocused(false)}
           onSelectionChange={event => {
             if (inputRef.current?.isFocused()) onSelectionChange(event.nativeEvent.selection);
           }}
           onChangeText={onChangeText}
           onSubmitEditing={onSubmitEdit}
-          style={[
-            styles.equationInput,
-            hasResult ? styles.completedEquation : [styles.liveEquation, compact && styles.liveEquationCompact,
-              { fontSize: baseSize * scale, letterSpacing: -1.5 * scale }],
-          ]}
+          style={[styles.equationInput, equationTextStyle]}
         />
+        {!equationFocused && <ScrollView
+          ref={equationMirrorRef}
+          horizontal
+          pointerEvents="none"
+          accessible={false}
+          accessibilityElementsHidden
+          aria-hidden
+          importantForAccessibility="no-hide-descendants"
+          style={styles.equationMirror}
+          contentContainerStyle={styles.equationContent}
+          showsHorizontalScrollIndicator={false}
+          onLayout={followLatest}
+          onContentSizeChange={followLatest}
+        >
+          <Text testID="workpad-equation-display" numberOfLines={1}
+            style={[styles.equationText, equationTextStyle]}>
+            {expression || (hasResult ? "" : "0")}
+          </Text>
+        </ScrollView>}
+        </View>
         {hasResult ? (
           <ScrollView horizontal ref={entryRef} style={[styles.entryScroll, compact && styles.entryScrollCompact]}
             contentContainerStyle={styles.equationContent} showsHorizontalScrollIndicator={false}
@@ -169,7 +195,7 @@ export default function CalcDisplay({
       </View>
       {/* Measure the unscaled text offscreen. Horizontal content has no width cap;
           unlike character-count guesses, this also measures units and fractions. */}
-      <ScrollView horizontal scrollEnabled={false} pointerEvents="none" aria-hidden importantForAccessibility="no-hide-descendants"
+      <ScrollView horizontal scrollEnabled={false} pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
         style={styles.measurement} showsHorizontalScrollIndicator={false}>
         <FormattedMainValue value={mainDisplay} compact={compact} formatFraction={hasResult}
           onLayout={event => { naturalWidth.current = event.nativeEvent.layout.width; fitMeasuredText(); }} />
@@ -314,11 +340,15 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
   },
   displayCompact: { height: 238 },
   valueAreaCompact: { height: 72 },
-  equationInput: { color: Colors.text, fontVariant: ["tabular-nums"], textAlign: "right", padding: 0, borderWidth: 0, backgroundColor: Colors.transparent, includeFontPadding: false },
+  equationInput: { height: "100%", color: Colors.text, fontVariant: ["tabular-nums"], textAlign: "right", padding: 0, borderWidth: 0, backgroundColor: Colors.transparent, includeFontPadding: false },
+  equationText: { color: Colors.text, fontVariant: ["tabular-nums"], textAlign: "right", includeFontPadding: false },
+  equationMirror: { ...StyleSheet.absoluteFill, backgroundColor: Colors.bg },
   // Keep the equation's existing baseline but give it a full-height tap area.
-  completedEquation: { color: Colors.textMuted, fontSize: FontSize.subtitle, fontWeight: "600", height: 48, marginTop: -11, marginBottom: -11 },
-  liveEquation: { fontSize: FontSize.hero, fontWeight: "400", height: 70, marginTop: 26 },
-  liveEquationCompact: { height: 48, marginTop: 24 },
+  completedEquationFrame: { height: 48, marginTop: -11, marginBottom: -11 },
+  liveEquationFrame: { height: 70, marginTop: 26 },
+  liveEquationCompactFrame: { height: 48, marginTop: 24 },
+  completedEquation: { color: Colors.textMuted, fontSize: FontSize.subtitle, fontWeight: "600" },
+  liveEquation: { fontSize: FontSize.hero, fontWeight: "400" },
   measurement: { position: "absolute", left: 0, right: 0, top: 0, height: 0, opacity: 0 },
   entryScrollCompact: { height: 46 },
   mainValueCompact: { fontSize: 38, lineHeight: 44 },

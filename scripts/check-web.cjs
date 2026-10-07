@@ -45,6 +45,97 @@ const exampleList = { id: 'test-list', title: 'Hallway materials', lines: [{ id:
     }, key);
   }
   const button = (p, name) => p.getByRole('button', { name, exact: true });
+  await run('workpad-fractions', async p => {
+    // This focused case may also run against a cold Metro preview.
+    p.setDefaultNavigationTimeout(60000);
+    p.setDefaultTimeout(30000);
+    const historyKey = 'electrician-toolbox:calc-history:v1';
+    const eq = p.getByRole('textbox', { name: 'Equation', exact: true });
+    const mirror = p.getByTestId('workpad-equation-display');
+    const keys = async names => { for (const name of names) await button(p, name).click(); };
+    const checkExpression = async expected => {
+      assert.equal(await eq.inputValue(), expected);
+      // The actual painted label must agree with the calculation, not just the
+      // hidden/native field's value. Focused editing deliberately hides the mirror.
+      await eq.evaluate(e => e.blur());
+      await mirror.waitFor({ state: 'visible' });
+      assert.equal(await mirror.innerText(), expected);
+    };
+    const checkAnswer = async (inches, savedExpression) => {
+      const expression = savedExpression ?? (await eq.inputValue()).trim();
+      const previousId = (await saved(p, historyKey))?.[0]?.id;
+      await button(p, 'Calculate').click();
+      await p.waitForFunction(({ key, value, expression, previousId }) => {
+        const answer = JSON.parse(localStorage.getItem(key) || '[]')[0];
+        return answer?.id !== previousId && answer?.rawValue === value
+          && answer.expression === expression && answer.resultKind === 'measure';
+      }, { key: historyKey, value: inches, expression, previousId }).catch(async error => {
+        throw Error(`${error.message}; expected ${expression} = ${inches}in; got ${JSON.stringify((await saved(p, historyKey))?.[0])}`);
+      });
+      assert.equal(await p.getByRole('alert').count(), 0);
+    };
+    const receipts = [];
+    for (const size of [{ width: 320, height: 667 }, { width: 390, height: 844 }, { width: 440, height: 956 }]) {
+      await p.setViewportSize(size);
+      await p.goto(base + '/workpad');
+      await button(p, 'Clear').waitFor();
+      await keys(['1', '5', '3', 'Decimal point', '5', 'Subtract', '1', '3', '8', 'Choose fraction', '3/8 inch']);
+      await checkExpression('153.5 - 138 3/8');
+      await button(p, 'Inches').click();
+      await checkExpression('153.5 - 138 3/8in');
+      await p.screenshot({ path: path.join(out, `workpad-fraction-${size.width}.png`) });
+      await checkAnswer(15.125);
+
+      await keys(['Clear', '5', 'Feet', 'Subtract', '3', '2', 'Choose fraction', '1/2 inch',
+        'Delete last entry', 'Delete last entry', 'Delete last entry']);
+      await checkExpression('5ft - 32');
+      await keys(['Decimal point', '5']);
+      await checkExpression('5ft - 32.5');
+      // Normal measurement entry supplies the implied inches on Calculate.
+      await checkAnswer(27.5, '5ft - 32.5in');
+
+      // Repeat in real caret-edit mode, then edit before a unit without losing it.
+      await keys(['Clear', '5', 'Feet', 'Subtract', '3', '2', 'Choose fraction', '1/2 inch', 'Inches']);
+      await eq.focus();
+      await eq.press('End');
+      await eq.press('ArrowLeft');
+      await eq.press('ArrowLeft');
+      await keys(['Delete last entry', 'Delete last entry', 'Delete last entry', 'Decimal point', '5']);
+      await checkExpression('5ft - 32.5in');
+      await checkAnswer(27.5);
+
+      await keys(['Clear', '2', 'Choose fraction', '3/8 inch', 'Feet']);
+      await checkExpression('2 3/8ft');
+      await checkAnswer(28.5);
+
+      // An actual tap must pass through the passive label to the native field.
+      await keys(['Clear', '1', '2']);
+      const equationBox = await eq.boundingBox();
+      await eq.click({ position: { x: equationBox.width - 1, y: equationBox.height / 2 } });
+      assert.equal(await eq.evaluate(e => document.activeElement === e && e.selectionStart === 2), true);
+      assert.equal(await mirror.count(), 0);
+      await button(p, '3').click();
+      await checkExpression('123');
+
+      // A long expression must keep every input and follow its end while unfocused.
+      await button(p, 'Clear').click();
+      for (let i = 0; i < 24; i++) await button(p, '7').click({ delay: 0 });
+      await checkExpression('7'.repeat(24));
+      await p.waitForFunction(() => {
+        const label = document.querySelector('[data-testid="workpad-equation-display"]');
+        const scroll = label?.parentElement?.parentElement;
+        return scroll && scroll.scrollWidth - scroll.clientWidth - scroll.scrollLeft < 3;
+      });
+      await eq.focus();
+      await eq.press('Home');
+      await eq.press('ArrowRight');
+      await button(p, '3').click();
+      await checkExpression('737' + '7'.repeat(22));
+      await button(p, 'Clear').click();
+      receipts.push({ ...size, fractionAndUnitsVisible: true, decimalCorrection: true, cursorEditing: true, longEntry: true });
+    }
+    return { viewports: receipts, nativeIOSAcceptance: 'Still required on device; browser checks do not reproduce UIKit rendering.' };
+  });
   await run('keypad-scaling', async p => {
     await p.goto(base + '/workpad');
     for (const name of ['2', 'Feet', 'Multiply', '3', 'Calculate']) await button(p, name).click();

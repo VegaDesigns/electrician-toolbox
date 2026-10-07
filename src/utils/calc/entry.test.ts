@@ -47,6 +47,42 @@ test("invalid buffered input cannot silently calculate an earlier value", () => 
   const state = ["2", "FT"].reduce((s, k) => pressKey(s, k as CalcKey), createInitialCalcState());
   assert.ok(pressKey({ ...state, buffer: "1/2." }, "=").error);
 });
+
+test("backspacing a mixed fraction permits decimal entry without an orphaned separator", () => {
+  for (const [fraction, intermediate] of [
+    ["1/2", ["32 1/", "32 1", "32"]],
+    ["13/16", ["32 13/1", "32 13/", "32 13", "32 1", "32"]],
+  ] as const) {
+    let state = (["5", "FT", "-", "3", "2"] as CalcKey[]).reduce(pressKey, createInitialCalcState());
+    // The fraction picker places its label in the current numeric buffer.
+    state = { ...state, buffer: `${state.buffer} ${fraction}` };
+    for (const expected of intermediate) {
+      state = pressKey(state, "⌫");
+      assert.equal(state.buffer, expected);
+    }
+    state = pressKey(pressKey(state, "."), "5");
+    assert.equal(getExpressionString(state), "5ft - 32.5");
+    state = pressKey(state, "=");
+    assert.equal(state.error, null);
+    assert.deepEqual(state.lastResult, { kind: "measure", inches: 27.5 });
+  }
+});
+
+test("fraction backspacing preserves standalone fractions and unrelated spaces", () => {
+  for (const [buffer, expected] of [["13/16", "13/1"], ["1", ""], ["32 ", "32"], ["32  1", "32  "]]) {
+    assert.equal(pressKey({ ...createInitialCalcState(), buffer }, "⌫").buffer, expected);
+  }
+});
+
+test("committing inches preserves a mixed fraction in decimal subtraction", () => {
+  let state = (["1", "5", "3", ".", "5", "-", "1", "3", "8"] as CalcKey[])
+    .reduce(pressKey, createInitialCalcState());
+  state = pressKey({ ...state, buffer: `${state.buffer} 3/8` }, "IN");
+  assert.equal(getExpressionString(state), "153.5 - 138 3/8in");
+  state = pressKey(state, "=");
+  assert.equal(state.error, null);
+  assert.deepEqual(state.lastResult, { kind: "measure", inches: 15.125 });
+});
 test("additional-conductor search checks the two-to-three allowance transition", () => {
   const wires = [{ size: "1" as const, quantity: 1 }];
   assert.equal(getMaxAdditionalConductors("emt", "3/4", wires, "14"), 5);
