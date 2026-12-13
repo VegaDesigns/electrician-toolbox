@@ -90,6 +90,16 @@ test("explicit operators, compound lengths and either scalar order agree with th
   }
 });
 
+test("unsafe integers are rejected before a later operation can hide the error", () => {
+  const digits = "1" + "0".repeat(21);
+  const state = enter(...digits.split("") as CalcKey[], "=");
+  assert.equal(state.lastResult, null);
+  assert.equal(state.error, "Value too large to calculate accurately");
+  assert.equal(parseSmartExpression(digits + " ÷ 1000000").ok, false);
+  assert.equal(parseSmartExpression("999999999 × 999999999").ok, false);
+  assert.equal(parseSmartExpression(String(Number.MAX_SAFE_INTEGER)).ok, true);
+});
+
 test("uninterrupted input retains every digit across long equation display thresholds", () => {
   const digits = "123456789012345678901234567890";
   let state = createInitialCalcState();

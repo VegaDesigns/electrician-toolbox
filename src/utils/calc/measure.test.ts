@@ -29,6 +29,25 @@ describe("measurement formatting", () => {
     assert.equal(formatFeetInches(13.1234567, "none"), `1' 1.123457"`);
   });
 
+  it("rounds equivalent decimal and integer divisions to the same sixteenth", () => {
+    assert.equal(roundInches(3.3 / 3.2, 16), 1.0625);
+    assert.equal(roundInches(33 / 32, 16), 1.0625);
+    assert.equal(roundInches(3.3 / 3.2, "none"), 3.3 / 3.2);
+  });
+
+  it("rounds signed ties toward positive infinity without moving nearby values", () => {
+    for (const precision of [2, 4, 8, 16, 32] as const) {
+      const step = 1 / precision;
+      for (const lower of [1, -2]) {
+        const tie = lower + step / 2;
+        assert.equal(roundInches(tie, precision), lower + step);
+        assert.equal(roundInches(tie - Number.EPSILON, precision), lower + step);
+        assert.equal(roundInches(tie - 1e-12, precision), lower);
+        assert.equal(roundInches(tie + 1e-12, precision), lower + step);
+      }
+    }
+  });
+
   it("describes whether normal rounding moved the answer up or down", () => {
     assert.equal(getRoundingDirection(4.4, 4.375), "down");
     assert.equal(getRoundingDirection(4.45, 4.5), "up");

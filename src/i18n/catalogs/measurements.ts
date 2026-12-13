@@ -72,6 +72,7 @@ export const measurementsEs: Record<string, string> = {
   "Expression incomplete": "Operación incompleta",
   "Add an operator between values": "Agrega un signo entre los valores",
   "Invalid result": "Resultado no válido",
+  "Value too large to calculate accurately": "El valor es demasiado grande para calcularlo con precisión",
   "Error": "Error",
   "Enter a number first": "Primero ingresa un número",
   "Check the number before calculating": "Revisa el número antes de calcular",

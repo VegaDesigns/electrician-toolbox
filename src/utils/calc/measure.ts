@@ -44,9 +44,12 @@ export function roundInches(
   if (precision === "none") return inches;
 
   const scaled = inches * precision;
-  const rounded = Math.round(scaled);
-
-  return rounded / precision;
+  // A decimal division can land a few floating-point steps below the
+  // same exact half as an integer division. Preserve Math.round's tie
+  // direction on both sides of zero without shifting other marks.
+  const half = Math.floor(scaled) + 0.5;
+  const tolerance = Math.min(1e-9, 4 * Number.EPSILON * Math.abs(scaled));
+  return Math.round(Math.abs(scaled - half) <= tolerance ? half : scaled) / precision;
 }
 
 export function getRoundingDirection(
@@ -78,8 +81,9 @@ export function formatFeetInches(
     return formatUnroundedFeetInches(totalInches);
   }
 
-  const sign = totalInches < 0 ? "-" : "";
-  const absIn = Math.abs(totalInches);
+  const rounded = roundInches(totalInches, precision);
+  const sign = rounded < 0 ? "-" : "";
+  const absIn = Math.abs(rounded);
 
   // Convert to precision units to avoid floating point display issues.
   const totalUnits = Math.round(absIn * precision);

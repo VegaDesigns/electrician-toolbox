@@ -24,6 +24,7 @@ import WorkpadSettingsSheet from "../../components/workpad/WorkpadSettingsSheet"
 
 import {
   createInitialCalcState,
+  formatNumberForToken,
   getExpressionString,
   pressKey,
   type CalcKey,
@@ -65,13 +66,8 @@ type FractionPick = { label: string; value: number };
 function formatCleanDecimal(n: number, maxDecimals = 6): string {
   if (!Number.isFinite(n)) return "0";
 
-  const factor = Math.pow(10, maxDecimals);
-  const rounded =
-    Math.round((n + Math.sign(n) * Number.EPSILON) * factor) / factor;
-
-  if (Object.is(rounded, -0)) return "0";
-
-  return rounded.toFixed(maxDecimals).replace(/\.?0+$/, "");
+  const rounded = Number(n.toFixed(maxDecimals));
+  return formatNumberForToken(rounded === 0 && n !== 0 ? n : rounded);
 }
 
 function formatPlainNumber(n: number): string {
@@ -389,7 +385,7 @@ export default function WorkpadScreen() {
       result?.kind === "number" &&
       (key === "IN" || key === "FT")
     ) {
-      const displayNumber = formatPlainNumber(result.value);
+      const displayNumber = formatNumberForToken(result.value);
 
       const inches = key === "IN" ? result.value : ftToIn(result.value);
 
@@ -659,6 +655,12 @@ export default function WorkpadScreen() {
 
   function calculateEditedEquation() {
     const value = equationEditRef.current?.text ?? expression;
+    if (hasResult && value === state.lastExpression) {
+      // A focus tap followed by equals isn't a new calculation. This also
+      // preserves raw answers recalled from older, abbreviated equations.
+      endEquationEdit();
+      return;
+    }
     const parsed = parseSmartExpression(value);
 
     if (!parsed.ok) {

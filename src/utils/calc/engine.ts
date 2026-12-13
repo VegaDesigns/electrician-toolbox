@@ -70,16 +70,13 @@ function isDigitKey(k: CalcKey): boolean {
   return k >= "0" && k <= "9";
 }
 
-function formatNumberForToken(n: number, maxDecimals = 6): string {
-  if (!Number.isFinite(n)) return "0";
-
-  const factor = Math.pow(10, maxDecimals);
-  const rounded =
-    Math.round((n + Math.sign(n) * Number.EPSILON) * factor) / factor;
-
-  if (Object.is(rounded, -0)) return "0";
-
-  return rounded.toFixed(maxDecimals).replace(/\.?0+$/, "");
+// Editable operands must round-trip to the same number. The parser and
+// keypad use ordinary decimal notation, including for tiny intermediates.
+export function formatNumberForToken(n: number): string {
+  const text = String(n);
+  if (!text.includes("e-")) return text;
+  const [digits, exponent] = Math.abs(n).toString().split("e-");
+  return (n < 0 ? "-0." : "0.") + "0".repeat(Number(exponent) - 1) + digits.replace(".", "");
 }
 
 function parseBufferNumber(buffer: string): number | null {
@@ -286,6 +283,15 @@ export function evaluateTokens(tokens: Token[]): {
   const values: { value: number; measure: boolean }[] = [];
   const ops: Op[] = [];
 
+  function pushValue(value: number, measure: boolean) {
+    // An oversized input must not become a plausible smaller answer after
+    // a later division or subtraction has hidden its loss of precision.
+    if (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER) {
+      throw new Error("Value too large to calculate accurately");
+    }
+    values.push({ value, measure });
+  }
+
   function precedence(op: Op): number {
     return op === "*" || op === "/" ? 2 : 1;
   }
@@ -305,7 +311,7 @@ export function evaluateTokens(tokens: Token[]): {
     if (op === "/" && b.value === 0) throw new Error("Divide by zero");
     const value = op === "+" ? a.value + b.value : op === "-" ? a.value - b.value
       : op === "*" ? a.value * b.value : a.value / b.value;
-    values.push({ value, measure: a.measure || b.measure });
+    pushValue(value, a.measure || b.measure);
   }
 
   try {
@@ -332,11 +338,11 @@ export function evaluateTokens(tokens: Token[]): {
         }
 
         if (t.kind === "measure") {
-          values.push({ value: t.inches, measure: true });
+          pushValue(t.inches, true);
         } else {
           // If this is measurement-style math, bare numbers/fractions
           // are treated as inches.
-          values.push({ value: t.value, measure: false });
+          pushValue(t.value, false);
         }
 
         expectsValue = false;
