@@ -463,6 +463,7 @@ export default function WorkpadScreen() {
       return;
     }
     setState((prev) => {
+      if (prev.rejectedFeet) return prev;
       const r = applyFraction(prev.buffer, f.label);
 
       return {

@@ -4,6 +4,55 @@ import { createInitialCalcState, getExpressionString, pressKey, type CalcKey } f
 import { parseSmartExpression } from "./parser";
 import { calculateConduitFill, getMaxAdditionalConductors } from "../conduitFill/conduitFill";
 
+function enter(...keys: CalcKey[]) {
+  return keys.reduce(pressKey, createInitialCalcState());
+}
+
+test("rejected consecutive feet stay blocked through equals and operators", () => {
+  const rejected = enter("2", "FT", "3", "FT");
+  assert.equal(rejected.error, "Add an operator between values");
+  assert.equal(getExpressionString(rejected), "2ft 3ft");
+  assert.equal(parseSmartExpression(getExpressionString(rejected)).ok, false);
+  for (const key of ["=", "+", "-", "×", "÷"] as const) {
+    const next = pressKey(rejected, key);
+    assert.ok(next.error, key);
+    assert.equal(next.lastResult, null, key);
+    assert.equal(getExpressionString(next), getExpressionString(rejected), key);
+    assert.ok(pressKey(next, "=").error, key);
+  }
+  const continued = enter("2", "FT", "3", "FT", "+", "4", "FT", "=");
+  assert.ok(continued.error);
+  assert.equal(continued.lastResult, null);
+});
+
+test("bare inches and deliberate correction from feet to inches both work", () => {
+  assert.equal(getExpressionString(enter("2", "FT", "3", "FT", "⌫")), "2ft 3");
+  for (const answer of [
+    enter("2", "FT", "3", "="),
+    enter("2", "FT", "3", "FT", "IN", "="),
+    enter("2", "FT", "3", "FT", "⌫", "IN", "="),
+  ]) {
+    assert.equal(answer.error, null);
+    assert.deepEqual(answer.lastResult, { kind: "measure", inches: 27 });
+  }
+  assert.deepEqual(enter("2", "FT", "3", "FT", "C", "5", "=").lastResult, { kind: "number", value: 5 });
+});
+
+test("backspace removes measurement mode only when the last unit is gone", () => {
+  for (const unit of ["FT", "IN"] as const) {
+    const empty = enter("2", unit, "⌫");
+    assert.equal(getExpressionString(empty), "");
+    const decimal = enter("2", unit, "⌫", "3", ".", "1", "4", "=");
+    assert.deepEqual(decimal.lastResult, { kind: "number", value: 3.14 });
+    assert.equal(decimal.lastExpression, "3.14");
+    const plain = enter("2", "+", "1", unit, "⌫", "4", "=");
+    assert.deepEqual(plain.lastResult, { kind: "number", value: 6 });
+    const measured = enter("2", "FT", "+", "1", unit, "⌫", "4", "=");
+    assert.deepEqual(measured.lastResult, { kind: "measure", inches: 28 });
+    assert.equal(measured.lastExpression, "2ft + 4in");
+  }
+});
+
 test("adjacent inches never create an unprinted group or an invented operator", () => {
   for (const prefix of [
     ["1", "0", "IN", "-", "2", "IN"],

@@ -44,6 +44,7 @@ export type CalcState = {
   lastResult: CalcResult | null;
   lastExpression: string;
   error: string | null;
+  rejectedFeet?: boolean;
 };
 
 export function createInitialCalcState(): CalcState {
@@ -169,7 +170,7 @@ export function getExpressionString(state: CalcState): string {
   }
 
   if (state.buffer.length > 0) {
-    parts.push(state.buffer);
+    parts.push(state.buffer + (state.rejectedFeet ? "ft" : ""));
   }
 
   return parts.join(" ");
@@ -218,7 +219,13 @@ function commitBufferAsUnit(state: CalcState, unit: "ft" | "in"): CalcState {
   // inches into a hidden sum changes subtraction and multiplication on edit.
   if (last?.kind === "measure") {
     if (unit !== "in" || !last.display?.endsWith("ft")) {
-      return { ...state, error: "Add an operator between values" };
+      // Preserve a rejected second ft in the editable equation. Otherwise the
+      // bare number would be reinterpreted as implicit inches on the next key.
+      return {
+        ...state,
+        rejectedFeet: unit === "ft" && !!last.display?.endsWith("ft"),
+        error: "Add an operator between values",
+      };
     }
     return {
       ...state,
@@ -417,6 +424,12 @@ export function pressKey(prev: CalcState, key: CalcKey): CalcState {
     return createInitialCalcState();
   }
 
+  if (prev.rejectedFeet) {
+    if (key !== "IN" && key !== "⌫") return prev;
+    state = { ...state, rejectedFeet: false };
+    if (key === "⌫") return state;
+  }
+
   if (key === "⌫") {
     if (state.buffer.length > 0) {
       // Once the denominator and slash are gone, the final numerator digit
@@ -429,9 +442,11 @@ export function pressKey(prev: CalcState, key: CalcKey): CalcState {
     }
 
     if (state.tokens.length > 0) {
+      const tokens = state.tokens.slice(0, -1);
       return {
         ...state,
-        tokens: state.tokens.slice(0, -1),
+        tokens,
+        mode: tokens.some(token => token.kind === "measure") ? "measure" : "number",
       };
     }
 
