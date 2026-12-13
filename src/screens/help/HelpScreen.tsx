@@ -80,7 +80,7 @@ export default function HelpScreen() {
 
         {sectionButton("start", "Getting started", "A few useful habits for the jobsite")}
         {section === "start" ? <View style={s.section}>
-          <Text style={s.body}>{t("Workpad · Enter an equation and press =. Tap inside it to correct a digit. Use the fraction key for tape-measure values and the settings control for precision.")}</Text>
+          <Text style={s.body}>{t("Workpad · Enter an equation and press =. Tap a digit to edit it. Use the lower “ft” and “in” keys to enter measurements. Tap ½ to choose a fraction. At the top, choose “ft / in” or “in” for the answer. Open Format beside the precision setting to adjust rounding or show decimal feet or inches.")}</Text>
           <Text style={s.body}>{t("Panel Colors · Choose the scheme that matches the verified panel, enter a circuit, then press Enter. Nearby circuits use the same setup.")}</Text>
           <Text style={s.body}>{t("Jobsite Lists · Start a fresh list for a job. Add materials with quantities and separate notes. Editing a quantity keeps the remaining material easy to track.")}</Text>
           <Text style={s.body}>{t("Fill Guide and Wire Guide · Check every input and the tool’s limitations before using a result. Fill space and conductor ampacity are different checks.")}</Text>

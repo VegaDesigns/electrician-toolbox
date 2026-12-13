@@ -123,7 +123,8 @@ export default function HistoryDrawer({
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.title}>{t("History")}</Text>
               <Text style={styles.subtitle}>
-                {t(`${savedItems.length} saved · ${recentItems.length} recent`)}</Text>
+                {t(`${savedItems.length} saved`)} · {t(`${recentItems.length} recent`)}
+              </Text>
             </View>
 
             <Pressable

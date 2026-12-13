@@ -78,11 +78,15 @@ export default function CalcKeypad({
     value: string,
     setter: React.Dispatch<React.SetStateAction<string>>,
   ) {
-    setter(value.replace(/\D/g, "").slice(0, 3));
+    setter(value);
     setCustomError("");
   }
 
   function submitCustomFraction() {
+    if (/\D/.test(customNumerator + customDenominator)) {
+      setCustomError("Use digits only for the top and bottom numbers.");
+      return;
+    }
     const numerator = Number(customNumerator);
     const denominator = Number(customDenominator);
 
@@ -244,7 +248,7 @@ export default function CalcKeypad({
   }
 
   return (
-    <View style={[styles.container, compact && styles.containerCompact]}>
+    <View style={[styles.container, compact && styles.containerCompact, styles.numberPad]}>
       {ROWS.map((row, rowIndex) => (
         <View key={rowIndex} style={[styles.row, compact && styles.rowCompact]}>
           {row.map((item) => (
@@ -337,6 +341,13 @@ function KeyButton({
           <Path d="M20 4.8H9a2 2 0 0 0-1.6.8L2.2 12l5.2 6.4a2 2 0 0 0 1.6.8h11a1.8 1.8 0 0 0 1.8-1.8V6.6A1.8 1.8 0 0 0 20 4.8Z M11 9l6 6m0-6-6 6"
             stroke={colors.text} strokeWidth={1.65} strokeLinejoin="round" strokeLinecap="round" fill="none" />
         </Svg>
+      ) : item.key === "FRAC" ? (
+        <View style={styles.fractionMenu}>
+          <Text style={styles.keyText}>{label}</Text>
+          <Svg width={12} height={8} viewBox="0 0 12 8" accessible={false}>
+            <Path d="M1 1h10L6 7Z" fill={colors.text} />
+          </Svg>
+        </View>
       ) : (
         <Text style={[
             styles.keyText,
@@ -381,6 +392,8 @@ function getVariant(k: CalcKey): Variant {
 const useStyles = defineStyles(({ colors: Colors }) => ({
   container: { flexGrow: 1, minHeight: 358, maxHeight: 624, gap: 9 },
   containerCompact: { minHeight: 328, gap: 8 },
+  numberPad: { flexBasis: 0, flexShrink: 1 },
+  fractionMenu: { flexDirection: "row", alignItems: "center", gap: 4 },
   row: { flex: 1, flexDirection: "row", gap: 10, minHeight: 48 },
   rowCompact: { gap: 8 },
   keyBase: {

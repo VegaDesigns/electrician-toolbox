@@ -53,7 +53,7 @@ export default function WorkpadSettingsSheet({
             <View style={styles.header}>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.eyebrow}>{t("WORKPAD")}</Text>
-                <Text style={styles.title}>{t("Settings")}</Text>
+                <Text style={styles.title}>{t("Format")}</Text>
               </View>
               <Pressable
                 accessibilityRole="button"
@@ -141,7 +141,9 @@ export default function WorkpadSettingsSheet({
                 </View>
                 <Text style={styles.formatNote}>{t("The next calculation returns to automatic units.")}</Text>
               </View>
-            ) : null}
+            ) : (
+              <Text style={styles.formatHint}>{t("Calculate a length to see decimal feet and inches here.")}</Text>
+            )}
 
             <View style={styles.savedNote}>
               <View style={styles.savedDot} />
@@ -246,6 +248,7 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
     paddingHorizontal: 5,
   },
   segmentSelected: { backgroundColor: Colors.action,  },
+  formatHint: { fontSize: FontSize.label, lineHeight: 20, color: Colors.textMuted, marginBottom: Space.sm },
   segmentText: { color: Colors.textMuted, fontSize: FontSize.label, fontWeight: "600" },
   segmentTextSelected: { color: Colors.inverseText, fontWeight: "600" },
   formatGrid: {

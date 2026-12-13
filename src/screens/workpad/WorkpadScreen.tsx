@@ -750,7 +750,7 @@ export default function WorkpadScreen() {
           primary={primary}
           roundingNotice={roundingNotice}
           showUnitToggle={showUnitToggle}
-          selectedUnit={outputUnit === "ft-in" || outputUnit === "decimal-ft" ? "ft-in" : "rounded-in"}
+          selectedUnit={outputUnit}
         />
 
         <CalcKeypad

@@ -47,7 +47,7 @@ type Props = {
   primary: string;
   roundingNotice: string;
   showUnitToggle: boolean;
-  selectedUnit: "ft-in" | "rounded-in";
+  selectedUnit: ResultFormatKey;
 };
 
 export default function CalcDisplay({
@@ -118,6 +118,8 @@ export default function CalcDisplay({
   const cleanExpression = expression.trim();
   const feedback = error || roundingNotice || interpretation;
   const accuracy = precision === "none" ? t("None") : "1/" + precision + "″";
+  const formatLabel = selectedUnit === "decimal-ft" ? t("Decimal feet")
+    : selectedUnit === "exact-in" ? t("Decimal inches") : t("Format");
   const readWidth = (event: LayoutChangeEvent) => {
     entryWidth.current = event.nativeEvent.layout.width;
     fitMeasuredText();
@@ -155,6 +157,7 @@ export default function CalcDisplay({
                   <Text style={[styles.unitToggleText, selected && styles.selectedUnitText]}>
                     {key === "ft-in" ? "ft / in" : "in"}
                   </Text>
+                  {selected && <View style={styles.unitUnderline} />}
                 </Pressable>
               );
             })}
@@ -163,11 +166,15 @@ export default function CalcDisplay({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("Open Workpad settings")}
-          accessibilityValue={{ text: t("Precision") + " " + accuracy }}
+          accessibilityValue={{ text: formatLabel + ", " + t("Precision") + " " + accuracy }}
+          accessibilityHint={t("Choose precision and answer format, including decimal feet and inches.")}
           onPress={onOpenSettings}
           style={styles.precision}
         >
-          <Text style={styles.precisionValue}>{accuracy}</Text>
+          <View style={styles.precisionText}>
+            <Text style={styles.formatLabel}>{formatLabel}</Text>
+            <Text style={styles.precisionValue}>{accuracy}</Text>
+          </View>
           <AppIcon name="down" color={colors.primary} size={15} />
         </Pressable>
       </View>
@@ -452,6 +459,7 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
     paddingHorizontal: 13,
   },
   selectedUnit: { backgroundColor: Colors.surface2 },
+  unitUnderline: { position: "absolute", bottom: 5, height: 3, width: 22, borderRadius: 2, backgroundColor: Colors.primary },
   unitToggleText: { color: Colors.textMuted, fontSize: 15, fontWeight: "600" },
   selectedUnitText: { color: Colors.text },
   copyButton: {
@@ -471,9 +479,11 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
   },
   precision: {
     alignItems: "center", justifyContent: "center", flexDirection: "row",
-    minHeight: 48, minWidth: 74, paddingHorizontal: Space.xs, gap: 6, borderRadius: Radius.control,
+    minHeight: 48, minWidth: 74, flexShrink: 1, paddingHorizontal: Space.xs, gap: 6, borderRadius: Radius.control,
   },
-  precisionValue: { color: Colors.primary, fontSize: FontSize.body, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  precisionText: { flexShrink: 1, alignItems: "flex-end" },
+  formatLabel: { textAlign: "right", fontSize: FontSize.caption, color: Colors.textMuted, fontWeight: "500" },
+  precisionValue: { textAlign: "right", color: Colors.primary, fontSize: FontSize.body, fontWeight: "600", fontVariant: ["tabular-nums"] },
   toolbar: { flexDirection: "row", minHeight: 48, alignItems: "center", justifyContent: "space-between" },
   detailLabel: { color: Colors.textMuted, fontSize: FontSize.caption, fontWeight: "500", marginTop: Space.sm },
   fullCalculation: { fontSize: FontSize.subtitle, lineHeight: 28 },
