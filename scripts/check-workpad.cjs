@@ -19,7 +19,6 @@ assert.ok(base.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].include
 const channel = process.env.BROWSER_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chromium');
 const H = 'electrician-toolbox:calc-history:v1';
 const P = 'electrician-toolbox:preferences:v1';
-const A = 'electrician-toolbox:appearance:v1';
 const labels = {
   C: 'Clear', B: 'Delete last entry', ft: 'Feet', in: 'Inches', '+': 'Add numbers',
   '-': 'Subtract', '*': 'Multiply', '/': 'Divide', '=': 'Calculate', '.': 'Decimal point',
@@ -33,8 +32,8 @@ function row(n, pin = false) {
 async function main() {
   const browser = await chromium.launch({ headless: true, ...(channel === 'chromium' ? {} : {channel}) });
   let fails = 0, passes = 0;
-  async function check(title, run, seed = {}) {
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'en-US', hasTouch: true });
+  async function check(title, run, seed = {}, { locale = 'en-US', viewport = { width: 390, height: 844 } } = {}) {
+    const page = await browser.newPage({ viewport, locale, hasTouch: true });
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     page.setDefaultTimeout(5500);
@@ -45,7 +44,7 @@ async function main() {
         if (sessionStorage.getItem('workpad-check')) return;
         for (const [k,v] of Object.entries(data)) localStorage.setItem(k, JSON.stringify(v));
         sessionStorage.setItem('workpad-check','seeded');
-      }, { [A]: { version: 1, language: 'en', themeId: 'signature', mode: 'dark' }, ...seed });
+      }, seed);
       const button = name => page.getByRole('button', {name, exact: typeof name === 'string'}).first();
       const eq = page.getByRole('textbox', {name: 'Equation', exact: true});
       const history = () => page.evaluate(k => JSON.parse(localStorage.getItem(k) || '[]'), H);
@@ -61,7 +60,7 @@ async function main() {
       }
       const res = await page.goto(new URL('/workpad',base).href);
       assert.ok(res?.ok(), 'Check APP_URL and run the local preview first');
-      await button('Clear').waitFor();
+      await button('8').waitFor();
       await settle();
       await run({page,button,eq,history,tap,answer,settle});
       assert.deepEqual(errors, []);
@@ -73,6 +72,40 @@ async function main() {
     } finally { await page.close(); }
   }
   try {
+    await check('Decimal feet are labeled separately and only the active quick format is selected',
+      async ({tap,button,page,answer}) => {
+        assert.match(await button(labels.settings).innerText(), /Format/);
+        await tap('9','0','in','=','settings');
+        await page.getByRole('radio',{name:/Decimal feet/}).tap();
+        await tap('Done');
+        assert.equal((await answer()).result,'7.5 ft');
+        assert.match(await button(labels.settings).innerText(), /Decimal feet/);
+        assert.equal(await page.locator('[aria-pressed=true]').count(),0);
+        await tap('Show result in feet and inches');
+        assert.equal((await answer()).result,"7' 6\"");
+        assert.equal(await button('Show result in feet and inches').getAttribute('aria-pressed'),'true');
+      });
+    await check('A pasted minus sign is rejected and a corrected custom fraction can be entered',
+      async ({tap,page,answer,history}) => {
+        await tap('2','fraction');
+        const top = page.getByLabel('Custom fraction numerator');
+        await top.fill('-1');
+        await page.getByLabel('Custom fraction denominator').fill('8');
+        await tap('Add custom fraction');
+        assert.match(await page.getByRole('alert').innerText(),/Use digits only/);
+        assert.equal((await history()).length,0);
+        await top.fill('3');
+        await tap('Add custom fraction','in','=');
+        assert.equal((await answer()).rawValue,2.375);
+      });
+    await check('A fresh Spanish browser launches cleanly and uses singular history counts',
+      async ({page,button,tap}) => {
+        assert.equal(await page.getByRole('heading').first().innerText(),'Calculadora');
+        assert.match(await button('Abrir ajustes de la calculadora').innerText(), /Formato/);
+        await tap('3','Pulgadas','Calcular','Borrar','4','Pulgadas','Calcular',
+          'Abrir historial de cálculos','Guardar cálculo');
+        assert.match(await page.getByRole('dialog').innerText(), /1 guardado · 1 reciente/);
+      }, {}, {locale: 'es-US', viewport: {width: 320, height: 667}});
     await check('Basic conversions preserve the same raw answer', async ({tap,answer,history}) => {
       await tap('2','ft','+','5','ft','6','in','=');
       const original = await answer();
