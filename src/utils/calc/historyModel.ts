@@ -36,9 +36,20 @@ export function toggleHistoryPin(items: CalcHistoryItem[], id: string): CalcHist
   return items.map(item => item.id === id ? { ...item, isFavorite: true } : item);
 }
 
-// Undo preserves newer work and favorite changes.
+// Reserve space for every current entry before restoring removed rows.
+// An old calculation may be first in Recent because it was just unpinned.
 export function restoreHistory(current: CalcHistoryItem[], removed: CalcHistoryItem[]): CalcHistoryItem[] {
-  const ids = new Set(current.map((item) => item.id));
-  return retainHistory([...current, ...removed.filter((item) => !ids.has(item.id))]
-    .sort((a, b) => b.createdAt - a.createdAt));
+  const merged = retainHistory([...current, ...removed]);
+  // A single deletion can return to its chronological position. Never
+  // re-sort the current list or move a restored batch ahead of newer work.
+  if (removed.length === 1 && merged.length > current.length) {
+    const row = removed[0];
+    let index = current.length;
+    while (index > 0 && current[index - 1].createdAt < row.createdAt) index--;
+    if (index < current.length) {
+      merged.pop();
+      merged.splice(index, 0, row);
+    }
+  }
+  return merged;
 }

@@ -95,6 +95,7 @@ export const measurementsEs: Record<string, string> = {
   "Calculation removed": "Cálculo eliminado",
   "{{count}} calculations removed": "{{count}} cálculos eliminados",
   "Undo": "Deshacer",
+  "Recent is full. Pin a calculation, then tap Undo again.": "Recientes está lleno. Guarda un cálculo y vuelve a tocar Deshacer.",
   "History couldn't be loaded. Try reopening Workpad.": "No se pudo cargar el historial. Intenta abrir de nuevo la calculadora.",
   "Couldn't update history. Please try again.": "No se pudo actualizar el historial. Inténtalo de nuevo.",
   "Couldn't save this calculation to history.": "No se pudo guardar este cálculo en el historial.",

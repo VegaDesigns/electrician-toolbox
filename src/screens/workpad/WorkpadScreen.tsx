@@ -535,8 +535,10 @@ export default function WorkpadScreen() {
   function onUndoHistory() {
     restoreCalcHistoryItems(removedHistory).then((next) => {
       setHistoryItems(next);
-      setRemovedHistory([]);
-      setHistoryError("");
+      const restored = new Set(next.map(item => item.id));
+      const remaining = removedHistory.filter(item => !restored.has(item.id));
+      setRemovedHistory(remaining);
+      setHistoryError(remaining.length ? "Recent is full. Pin a calculation, then tap Undo again." : "");
       Haptics.selectionAsync().catch(() => {});
     }).catch(() => setHistoryError("Couldn't restore history. Tap Undo to try again."));
   }
@@ -545,6 +547,7 @@ export default function WorkpadScreen() {
     toggleCalcHistoryFavorite(id, items => assertBetaNewPinAllowed(items, testFree))
       .then((next) => {
         setHistoryItems(next);
+        setHistoryError("");
         Haptics.selectionAsync().catch(() => {});
       })
       .catch((error: unknown) => {

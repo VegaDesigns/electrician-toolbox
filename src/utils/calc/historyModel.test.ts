@@ -29,6 +29,33 @@ test("undo merges removed entries with calculations made since deletion", () => 
   assert.deepEqual(restored.map((entry) => entry.id), ["4", "3", "2"]);
 });
 
+test("undo restores the newest deleted calculation to the top when space remains", () => {
+  assert.deepEqual(restoreHistory([item(3), item(2)], [item(4)]), [item(4), item(3), item(2)]);
+  const current = [item(1), item(99), item(66)];
+  assert.deepEqual(restoreHistory(current, [item(77)]), [item(1), item(99), item(77), item(66)]);
+});
+
+for (const action of ["Delete", "Clear Recent"] as const) {
+  test(`undo after ${action} and unpin preserves the current Recent order at capacity`, () => {
+    const olderPin: CalcHistoryItem = {
+      ...item(1, true), expression: "1in ÷ 3", rawValue: 1 / 3, precision: 32,
+      resultFormat: "exact-in", result: '0.333333"',
+    };
+    const otherPin = item(2, true);
+    const recent = Array.from({ length: 50 }, (_, index) => item(52 - index));
+    const removed = action === "Delete" ? recent.slice(0, 1) : recent;
+    const remaining = recent.slice(removed.length);
+    const current = toggleHistoryPin([...remaining, otherPin, olderPin], olderPin.id);
+    const restored = restoreHistory(current, removed);
+    const reloaded = retainHistory(JSON.parse(JSON.stringify(restored)));
+    const expected = action === "Delete" ? remaining : recent.slice(0, 49);
+    assert.deepEqual(reloaded.filter(entry => !entry.isFavorite), [
+      { ...olderPin, isFavorite: false }, ...expected,
+    ]);
+    assert.deepEqual(reloaded.filter(entry => entry.isFavorite), [otherPin]);
+  });
+}
+
 test("undo never overwrites a newer favorite or format change", () => {
   const updated = { ...item(3, true), resultFormat: "decimal-ft" as const, result: "0.3583 ft" };
   assert.deepEqual(restoreHistory([updated], [item(3)]), [updated]);
