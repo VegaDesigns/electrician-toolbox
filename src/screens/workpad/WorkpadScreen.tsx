@@ -62,6 +62,7 @@ import {
 import { useStyles } from "./styles";
 
 type FractionPick = { label: string; value: number };
+const HISTORY_LOAD_ERROR = "History couldn't be loaded. Try reopening Workpad.";
 
 function formatCleanDecimal(n: number, maxDecimals = 6): string {
   if (!Number.isFinite(n)) return "0";
@@ -148,7 +149,8 @@ export default function WorkpadScreen() {
   const [historyItems, setHistoryItems] = useState<CalcHistoryItem[]>([]);
   const [removedHistory, setRemovedHistory] = useState<CalcHistoryItem[]>([]);
   const [historyError, setHistoryError] = useState("");
-  const [recalledPrecision, setRecalledPrecision] = useState<Precision | null>(null);
+  const [recalled, setRecalled] = useState<{ result: CalcResult; precision: Precision } | null>(null);
+  const [failedWrite, setFailedWrite] = useState<{ result: CalcResult; retry: () => void } | null>(null);
   const [cleanedExpression, setCleanedExpression] = useState("");
   const [copyLabel, setCopyLabel] = useState("Copy answer");
   const stored = useStoredValue(workpadPreferences);
@@ -157,9 +159,11 @@ export default function WorkpadScreen() {
   const [selectedResultKey, setSelectedResultKey] =
     useState<ResultFormatKey>("ft-in");
 
-  const lastSavedHistoryKeyRef = useRef<string>("");
-  const lastSavedHistoryIdRef = useRef<string>("");
-  const skipNextHistorySaveRef = useRef(false);
+  const historyReceipt = useRef<{
+    result: CalcResult;
+    item: CalcHistoryItem;
+    persisted: boolean;
+  } | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const availableHeight = height - insets.top - insets.bottom;
@@ -174,7 +178,7 @@ export default function WorkpadScreen() {
 
   const isEditing = state.tokens.length > 0 || state.buffer.length > 0;
   const hasResult = !!result && !isEditing;
-  const displayPrecision = recalledPrecision ?? precision;
+  const displayPrecision = hasResult && recalled?.result === result ? recalled.precision : precision;
 
   const resultOptions: ResultOption[] = useMemo(() => {
     if (!result) return [];
@@ -236,7 +240,7 @@ export default function WorkpadScreen() {
   useEffect(() => {
     loadCalcHistory()
       .then(setHistoryItems)
-      .catch(() => setHistoryError("History couldn't be loaded. Try reopening Workpad."));
+      .catch(() => setHistoryError(HISTORY_LOAD_ERROR));
   }, []);
 
   useEffect(() => {
@@ -246,49 +250,40 @@ export default function WorkpadScreen() {
   }, []);
 
   useEffect(() => {
-    if (!hasResult || !result || state.lastExpression.trim().length === 0) {
-      lastSavedHistoryKeyRef.current = "";
-      lastSavedHistoryIdRef.current = "";
-      return;
-    }
+    if (!hasResult || !result || !state.lastExpression.trim()) return;
 
-    const rawResultKey =
-      result.kind === "measure"
-        ? `measure:${result.inches}`
-        : `number:${result.value}`;
+    // Continuing and then backspacing to an answer reuses its result object.
+    // A new calculation gets its own object, even for an identical equation.
+    const previous = historyReceipt.current;
+    const sameAnswer = previous?.result === result;
+    if (sameAnswer && previous.item.precision === displayPrecision &&
+        previous.item.resultFormat === selectedResultKey) return;
 
-    const historyKey = `${state.lastExpression}=${rawResultKey}`;
-    if (skipNextHistorySaveRef.current) {
-      skipNextHistorySaveRef.current = false;
-      lastSavedHistoryKeyRef.current = historyKey;
-      return;
-    }
-
-    if (lastSavedHistoryKeyRef.current === historyKey) {
-      updateCalcHistoryPresentation(lastSavedHistoryIdRef.current, {
-        result: primary, resultFormat: selectedResultKey, precision: displayPrecision,
-      }).then(setHistoryItems).catch(() => setHistoryError("Couldn't update history. Please try again."));
-      return;
-    }
-
-    lastSavedHistoryKeyRef.current = historyKey;
-
-    const item = createCalcHistoryItem(
+    const presentation = { result: primary, resultFormat: selectedResultKey, precision: displayPrecision };
+    const source = sameAnswer ? previous.item : createCalcHistoryItem(
       state.lastExpression,
       primary,
-      {
-        kind: result.kind,
-        value: result.kind === "measure" ? result.inches : result.value,
-      },
+      { kind: result.kind, value: result.kind === "measure" ? result.inches : result.value },
       cleanedExpression || state.lastExpression,
     );
-    item.resultFormat = selectedResultKey;
-    item.precision = displayPrecision;
-    lastSavedHistoryIdRef.current = item.id;
+    const item = { ...source, ...presentation };
+    const receipt = { result, item, persisted: sameAnswer && previous.persisted };
+    historyReceipt.current = receipt;
 
-    saveCalcHistoryItem(item)
-      .then(setHistoryItems)
-      .catch(() => setHistoryError("Couldn't save this calculation to history."));
+    function save() {
+      const write = receipt.persisted
+        ? updateCalcHistoryPresentation(item.id, presentation)
+        : saveCalcHistoryItem(item);
+      write.then(items => {
+        receipt.persisted = true;
+        setHistoryItems(items);
+        setHistoryError(message => message === HISTORY_LOAD_ERROR ? "" : message);
+        if (historyReceipt.current === receipt) setFailedWrite(null);
+      }).catch(() => {
+        if (historyReceipt.current === receipt) setFailedWrite({ result: receipt.result, retry: save });
+      });
+    }
+    save();
   }, [
     cleanedExpression,
     hasResult,
@@ -346,7 +341,6 @@ export default function WorkpadScreen() {
   }
 
   function onKeyPress(key: CalcKey) {
-    if (key !== "FRAC") setRecalledPrecision(null);
     setCopyLabel("Copy answer");
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     if (key === "FRAC") {
@@ -357,6 +351,12 @@ export default function WorkpadScreen() {
 
     if (isFracOpen) {
       setIsFracOpen(false);
+    }
+
+    if (hasResult && !equationEditRef.current &&
+        (key === "=" || key === "⌫" || (result.kind === "measure" && (key === "IN" || key === "FT")))) {
+      Haptics.selectionAsync().catch(() => {});
+      return;
     }
 
     if (key !== "=") {
@@ -412,15 +412,6 @@ export default function WorkpadScreen() {
       return;
     }
 
-    if (
-      hasResult &&
-      result?.kind === "measure" &&
-      (key === "IN" || key === "FT")
-    ) {
-      Haptics.selectionAsync().catch(() => {});
-      return;
-    }
-
     setState((prev) => {
       const next = pressKey(prev, key);
 
@@ -450,7 +441,6 @@ export default function WorkpadScreen() {
   }
 
   function onPickFraction(f: FractionPick) {
-    setRecalledPrecision(null);
     if (equationEditRef.current) {
       changeEquation(editEquationFraction(equationEditRef.current, f.label));
       setIsFracOpen(false);
@@ -559,60 +549,38 @@ export default function WorkpadScreen() {
   }
 
   function onSelectHistoryItem(item: CalcHistoryItem) {
-    if (item.resultKind !== "number" && item.resultKind !== "measure") {
-      setIsHistoryOpen(false);
-      return;
-    }
-
-    if (typeof item.rawValue !== "number" || !Number.isFinite(item.rawValue)) {
-      setIsHistoryOpen(false);
-      return;
-    }
-
     endEquationEdit();
     setIsFracOpen(false);
-    skipNextHistorySaveRef.current = true;
-    lastSavedHistoryIdRef.current = item.id;
     setPendingUnit(null);
-    setRecalledPrecision(item.precision ?? null);
+    setIsHistoryOpen(false);
     setCopyLabel("Copy answer");
-    setCleanedExpression(item.cleanedExpression ?? item.expression);
+    Haptics.selectionAsync().catch(() => {});
 
-    if (item.resultKind === "measure") {
-      setState({
-        tokens: [],
-        buffer: "",
-        mode: "measure",
-        lastResult: {
-          kind: "measure",
-          inches: item.rawValue,
-        },
-        lastExpression: item.expression,
-        error: null,
-      });
-
-      setSelectedResultKey(
-        item.resultFormat && item.resultFormat !== "standard"
-          ? item.resultFormat : inferPreferredResultFormat(item.expression, "measure"),
-      );
-    } else {
-      setState({
-        tokens: [],
-        buffer: "",
-        mode: "number",
-        lastResult: {
-          kind: "number",
-          value: item.rawValue,
-        },
-        lastExpression: item.expression,
-        error: null,
-      });
-
-      setSelectedResultKey("standard");
+    if (!item.resultKind || typeof item.rawValue !== "number" || !Number.isFinite(item.rawValue)) {
+      // Older versions stored display text only. Never treat a rounded
+      // label as a raw number or change the original row on recall.
+      const end = item.expression.length;
+      changeEquation({ text: item.expression, selection: { start: end, end } });
+      return;
     }
 
-    setIsHistoryOpen(false);
-    Haptics.selectionAsync().catch(() => {});
+    const answer: CalcResult = item.resultKind === "measure"
+      ? { kind: "measure", inches: item.rawValue }
+      : { kind: "number", value: item.rawValue };
+    const format = answer.kind === "number" ? "standard"
+      : item.resultFormat && item.resultFormat !== "standard"
+        ? item.resultFormat : inferPreferredResultFormat(item.expression, "measure");
+    const savedPrecision = item.precision ?? precision;
+    historyReceipt.current = {
+      result: answer, persisted: true,
+      item: { ...item, resultFormat: format, precision: savedPrecision },
+    };
+    setRecalled({ result: answer, precision: savedPrecision });
+    setSelectedResultKey(format);
+    setCleanedExpression(item.cleanedExpression ?? item.expression);
+    setState({
+      ...createInitialCalcState(), mode: answer.kind, lastResult: answer, lastExpression: item.expression,
+    });
   }
 
   function updateEquationEdit(next: EquationEdit | null) {
@@ -640,7 +608,6 @@ export default function WorkpadScreen() {
     updateEquationEdit(next);
     setState(createInitialCalcState());
     setCleanedExpression("");
-    setRecalledPrecision(null);
     setCopyLabel("Copy answer");
   }
 
@@ -671,7 +638,6 @@ export default function WorkpadScreen() {
       return;
     }
     endEquationEdit();
-    setRecalledPrecision(null);
     setCopyLabel("Copy answer");
 
     setState({
@@ -692,7 +658,7 @@ export default function WorkpadScreen() {
   }
 
   function updatePrecision(next: Precision) {
-    setRecalledPrecision(null);
+    setRecalled(null);
     setPrecision(next);
     Haptics.selectionAsync().catch(() => {});
   }
@@ -756,6 +722,10 @@ export default function WorkpadScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
+        {hasResult && failedWrite?.result === result && (
+          <StorageStatus state={{ ready: true, loading: false, saving: false, error: "save" }}
+            onRetry={failedWrite.retry} label={t("History")} />
+        )}
         <CalcDisplay
           precision={displayPrecision}
           compact={isCompact}

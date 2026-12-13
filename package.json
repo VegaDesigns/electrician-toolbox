@@ -19,6 +19,7 @@
     "eas-build-post-install": "tsx scripts/check-release.ts --eas",
     "export:web": "expo export --platform web",
     "test:web": "node scripts/check-web.cjs",
+    "test:workpad": "node scripts/check-workpad.cjs",
     "preview:local": "node scripts/preview-local.cjs",
     "test:field": "node scripts/check-field.cjs",
     "test:access": "node scripts/check-access.cjs",

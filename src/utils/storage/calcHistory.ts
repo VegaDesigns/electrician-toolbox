@@ -7,12 +7,17 @@ const CALC_HISTORY_KEY = "electrician-toolbox:calc-history:v1";
 let writes: Promise<unknown> = Promise.resolve();
 registerStorageParticipant({ settle: async () => { await writes; }, reset: () => { writes = Promise.resolve(); } });
 
-async function readHistory(): Promise<CalcHistoryItem[]> {
+async function readHistory(forWrite = false): Promise<CalcHistoryItem[]> {
   const raw = await AsyncStorage.getItem(CALC_HISTORY_KEY);
   if (!raw) return [];
   const parsed: unknown = JSON.parse(raw);
   if (!Array.isArray(parsed)) throw new Error("Unable to read calculation history");
-  return parsed.filter(isCalcHistoryItem);
+  const known = parsed.filter(isCalcHistoryItem);
+  if (forWrite && known.length !== parsed.length) {
+    // Reading an older or newer file must not silently delete unfamiliar rows.
+    throw new Error("Unsupported calculation history");
+  }
+  return known;
 }
 
 export async function loadCalcHistory(): Promise<CalcHistoryItem[]> {
@@ -24,7 +29,7 @@ export async function loadCalcHistory(): Promise<CalcHistoryItem[]> {
 function mutateHistory(transform: (items: CalcHistoryItem[]) => CalcHistoryItem[]) {
   if (isStoragePreparing()) return Promise.reject(new Error("Please finish the backup operation before changing history."));
   const operation = writes.catch(() => {}).then(async () => {
-    const current = await readHistory();
+    const current = await readHistory(true);
     const next = transform(current);
     // A validator can cancel by returning the original snapshot: no write and no failed storage queue.
     if (next !== current) await AsyncStorage.setItem(CALC_HISTORY_KEY, JSON.stringify(next));
@@ -35,7 +40,11 @@ function mutateHistory(transform: (items: CalcHistoryItem[]) => CalcHistoryItem[
 }
 
 export function saveCalcHistoryItem(item: CalcHistoryItem) {
-  return mutateHistory((items) => retainHistory([item, ...items]));
+  // A fast format switch or a retry may race the first write. Preserve the
+  // stored row's position and any pin change if the insert already landed.
+  return mutateHistory(items => items.some(row => row.id === item.id)
+    ? items.map(row => row.id === item.id ? { ...item, isFavorite: row.isFavorite } : row)
+    : retainHistory([item, ...items]));
 }
 
 export function updateCalcHistoryPresentation(
