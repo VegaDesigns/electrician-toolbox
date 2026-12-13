@@ -10,10 +10,15 @@ import { getBackupState, initializeBackupRecovery, subscribeBackup } from "../ut
 /** Must wrap ThemeProvider and navigation: restore clears every cached screen and appearance value. */
 export function BackupBoundary({ children }: PropsWithChildren) {
   const { t } = useI18n();
-  const state = useSyncExternalStore(subscribeBackup, getBackupState, getBackupState);
+  // The static web export cannot know the browser language. Use the same
+  // language-neutral placeholder during export and the first hydration.
+  const state = useSyncExternalStore(subscribeBackup, getBackupState, () => null);
   const system = useColorScheme();
   const colors = themeCatalog.signature[system === "dark" ? "dark" : "light"];
   useEffect(() => { void initializeBackupRecovery(); }, []);
+  if (state === null) return <View style={{ flex: 1, justifyContent: "center" }}>
+    <ActivityIndicator accessibilityLabel="WirIQ" />
+  </View>;
   if (state.status === "ready") return <Fragment key={state.epoch}>{children}</Fragment>;
   // This recovery view is deliberately independent of saved appearance or any tool's storage.
   return <View style={{ flex: 1, backgroundColor: colors.bg, justifyContent: "center", alignItems: "center", padding: Space.lg }}>
