@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { retainHistory, restoreHistory, type CalcHistoryItem } from "./historyModel";
+import { retainHistory, restoreHistory, toggleHistoryPin, type CalcHistoryItem } from "./historyModel";
 
 function item(id: number, isFavorite = false): CalcHistoryItem {
   return {
@@ -36,4 +36,18 @@ test("undo never overwrites a newer favorite or format change", () => {
 
 test("duplicate entries do not consume the recent-history allowance", () => {
   assert.deepEqual(retainHistory([item(3), item(3), item(2), item(1)], 2).map((entry) => entry.id), ["3", "2"]);
+});
+
+test("unpinning an old result returns it to Recent at capacity with raw precision intact", () => {
+  const olderPin = item(1, true);
+  const full = [...Array.from({ length: 50 }, (_, i) => item(52 - i)), item(2, true), olderPin];
+  const next = toggleHistoryPin(full, olderPin.id);
+  const reloaded = retainHistory(JSON.parse(JSON.stringify(next)));
+  assert.deepEqual(reloaded[0], { ...olderPin, isFavorite: false });
+  assert.equal(reloaded.filter(entry => !entry.isFavorite).length, 50);
+  assert.deepEqual(reloaded.filter(entry => entry.isFavorite), [item(2, true)]);
+  assert.equal(reloaded.filter(entry => entry.id === olderPin.id).length, 1);
+  assert.equal(toggleHistoryPin(reloaded, olderPin.id)[0].isFavorite, true);
+  assert.equal(olderPin.isFavorite, true);
+  assert.equal(toggleHistoryPin(full, "missing"), full);
 });

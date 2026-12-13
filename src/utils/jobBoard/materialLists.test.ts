@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decodeLists, editLine, restoreLine, splitLines, materialParts, materialText } from "./materialLists";
+import { decodeLists, editLine, restoreLine, splitLines, materialParts, materialText, listEntryIssue, validQuantityInput, FIELD_TOO_LONG } from "./materialLists";
+import { MAX_SAVED_FIELD_CHARS } from "../storage/limits";
 
 test("notes survive storage and editing without changing legacy material rows", () => {
   const note = { id: "note", text: "Check storage", done: true, previous: [], kind: "note" as const };
@@ -19,6 +20,28 @@ test("optional quantities format and reopen without duplicating prefixes", () =>
   assert.equal(materialText("4", "Couplings"), "4 - Couplings");
   assert.deepEqual(materialParts("4 - Couplings"), { quantity: "4", description: "Couplings" });
   assert.deepEqual(materialParts('1 1/4" couplings'), { quantity: "0", description: '1 1/4" couplings' });
+});
+
+test("invalid pasted quantities are rejected rather than changing the material count", () => {
+  for (const entry of ["1.5", "1/2", "-2", "2 rolls of 100", "1,5", "1000000", "10\n"]) {
+    assert.ok(listEntryIssue("rolls", entry));
+    assert.equal(validQuantityInput(entry, "board"), false);
+  }
+  for (const entry of ["", "0", "999999"]) {
+    assert.equal(listEntryIssue("rolls", entry), null);
+    assert.equal(validQuantityInput(entry, "board"), false);
+  }
+  assert.equal(validQuantityInput("99999", "board"), true);
+  assert.equal(validQuantityInput("1", "board"), true);
+});
+
+test("a note or material that would break backup validation cannot be submitted", () => {
+  const limit = "x".repeat(MAX_SAVED_FIELD_CHARS);
+  assert.equal(listEntryIssue(limit, null), null);
+  assert.equal(listEntryIssue(limit + "y", null), FIELD_TOO_LONG);
+  assert.equal(listEntryIssue(limit, "0"), null);
+  assert.equal(listEntryIssue(limit, "1"), FIELD_TOO_LONG);
+  assert.equal(listEntryIssue(limit.slice(4), "1"), null);
 });
 
 test("four couplings can become one remaining with recoverable wording", () => {

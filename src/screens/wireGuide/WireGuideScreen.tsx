@@ -1,9 +1,17 @@
+import { AppIcon } from "../../components/AppIcon";
+import { useAppTheme } from "../../theme";
+import { Conductor } from "./Conductor";
+import { useI18n } from "../../i18n";
+import { ScreenHeader, ScreenTitle } from "../../components/ScreenHeader";
+import { returnHome } from "../../utils/navigation";
+import { useStoredValue } from "../../hooks/useStoredValue";
+import { wireGuidePreferences } from "../../state/preferenceStores";
+import { StorageStatus } from "../../components/StorageStatus";
 import { FeedbackPressable as Pressable } from "../../components/FeedbackPressable";
 import { BackButton } from "../../components/BackButton";
 import * as Haptics from "expo-haptics";
-import { router } from "expo-router";
-import React, { useEffect, useMemo, useState } from "react";
-import { Modal, ScrollView, Text, View } from "react-native";
+import React, { useMemo, useState } from "react";
+import { Modal, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import {
@@ -19,10 +27,6 @@ import {
   type LugRating,
   type WireSize,
 } from "../../utils/wireGuide/ampacity";
-import {
-  loadWireGuidePreferences,
-  saveWireGuidePreferences,
-} from "../../utils/storage/wireGuidePreferences";
 import { useStyles } from "./styles";
 
 type SheetKind = "size" | "lug" | "ambient" | "conductors" | null;
@@ -38,63 +42,46 @@ function percent(factor: number) {
   return `${Math.round(factor * 100)}%`;
 }
 
-function reasonLabel(reason: LimitingReason, effectiveLugRating: string): string {
-  if (reason === "small-wire") return "Small-wire protection limit";
-  if (reason === "termination") return `${effectiveLugRating}°C equipment connection limit`;
-  if (reason === "ambient") return "Reduced for surrounding temperature";
-  return "Reduced for grouped conductors";
+function reasonLabel(reason: LimitingReason, effectiveLugRating: string, t: (source: string, params?: Record<string, string>) => string): string {
+  if (reason === "small-wire") return t("Small-wire protection limit");
+  if (reason === "termination") return t("{{rating}}°C equipment connection limit", { rating: effectiveLugRating });
+  if (reason === "ambient") return t("Reduced for surrounding temperature");
+  return t("Reduced for grouped conductors");
 }
 
 export default function WireGuideScreen() {
   const styles = useStyles();
+  const { t } = useI18n();
+  const { theme: { colors }, reduceMotion } = useAppTheme();
+  const { width, fontScale } = useWindowDimensions();
 
-  const [material, setMaterial] = useState<ConductorMaterial>("copper");
-  const [size, setSize] = useState<WireSize>("12");
-  const [lugRating, setLugRating] = useState<LugRating>("unknown");
-  const [ambientBand, setAmbientBand] = useState<AmbientBand>("78-86");
-  const [conductorCountBand, setConductorCountBand] = useState<ConductorCountBand>("1-3");
+  const stored = useStoredValue(wireGuidePreferences);
+  const { material, size, lugRating, ambientBand, conductorCountBand } = stored.value;
+  const setMaterial = (material: ConductorMaterial) => { void stored.setValue(v => ({ ...v, material, size: getAmpacityRows(material).some(row => row.size === v.size) ? v.size : "12" })); };
+  const setSize = (size: WireSize) => { void stored.setValue(v => ({ ...v, size })); };
+  const setLugRating = (lugRating: LugRating) => { void stored.setValue(v => ({ ...v, lugRating })); };
+  const setAmbientBand = (ambientBand: AmbientBand) => { void stored.setValue(v => ({ ...v, ambientBand })); };
+  const setConductorCountBand = (conductorCountBand: ConductorCountBand) => { void stored.setValue(v => ({ ...v, conductorCountBand })); };
   const [sheet, setSheet] = useState<SheetKind>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showBreakdown, setShowBreakdown] = useState(false);
-  const [preferencesLoaded, setPreferencesLoaded] = useState(false);
-
-  useEffect(() => {
-    loadWireGuidePreferences()
-      .then((saved) => {
-        setMaterial(saved.material);
-        setSize(saved.size);
-        setLugRating(saved.lugRating);
-        setAmbientBand(saved.ambientBand);
-        setConductorCountBand(saved.conductorCountBand);
-      })
-      .finally(() => setPreferencesLoaded(true));
-  }, []);
-
-  useEffect(() => {
-    if (!preferencesLoaded) return;
-    saveWireGuidePreferences({
-      ambientBand,
-      conductorCountBand,
-      lugRating,
-      material,
-      size,
-    }).catch(() => {});
-  }, [ambientBand, conductorCountBand, lugRating, material, preferencesLoaded, size]);
-
   const result = useMemo(
     () => calculateAmpacity(material, size, { ambientBand, conductorCountBand, lugRating }),
     [ambientBand, conductorCountBand, lugRating, material, size],
   );
   const commonSizes = material === "copper" ? COMMON_COPPER : COMMON_ALUMINUM;
   const selectedIsOther = !commonSizes.includes(size);
-  const ambientLabel = AMBIENT_OPTIONS.find(({ id }) => id === ambientBand)?.label ?? "78–86°F";
+  // Keep common gauges on one row where 48-point controls fit. Longer kcmil
+  // labels and larger text use a second row instead of shrinking the targets.
+  const compact = width < 380 || fontScale > 1.1 || Number(size) >= 250;
+  const stacked = fontScale > 1.35 || width < 315;
+  const ambientLabel = t(AMBIENT_OPTIONS.find(({ id }) => id === ambientBand)?.label ?? "78–86°F");
   const conductorCountLabel = CONDUCTOR_COUNT_OPTIONS.find(({ id }) => id === conductorCountBand)?.label ?? "1–3";
   const conditionsChanged = ambientBand !== "78-86" || conductorCountBand !== "1-3";
 
   function chooseMaterial(nextMaterial: ConductorMaterial) {
     pulse();
     setMaterial(nextMaterial);
-    if (!getAmpacityRows(nextMaterial).some((row) => row.size === size)) setSize("12");
   }
 
   function chooseSize(nextSize: WireSize) {
@@ -111,39 +98,35 @@ export default function WireGuideScreen() {
 
   const primaryReason = result.limitingReasons[0];
   const resultNote = primaryReason
-    ? reasonLabel(primaryReason, result.effectiveLugRating)
-    : "No additional reduction applies";
+    ? reasonLabel(primaryReason, result.effectiveLugRating, t)
+    : t("No additional reduction applies");
 
   return (
     <SafeAreaView edges={["top", "bottom"]} style={styles.safe}>
-      <View style={styles.header}>
-        <BackButton accessibilityLabel="Return to toolbox home"
+      <ScreenHeader>
+        <BackButton accessibilityLabel={t("Return to toolbox home")}
           onPress={() => {
             pulse();
-            router.replace("/");
+            returnHome();
           }} />
-        <View style={styles.headerCopy}>
-          <Text style={styles.headerEyebrow}>WIRE GUIDE</Text>
-          <Text style={styles.headerTitle}>Ampacity</Text>
-        </View>
-      </View>
+        <ScreenTitle>{t("Wire Guide")}</ScreenTitle>
+      </ScreenHeader>
 
-      <ScrollView
+      <StorageStatus state={stored} onRetry={stored.retry} label={t("Wire Guide settings")} />
+      {stored.ready && <ScrollView
         bounces={false}
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.promptRow}>
-          <View style={styles.wireGlyph}>
-            <View style={styles.wireCore} />
-          </View>
           <View style={styles.promptCopy}>
-            <Text style={styles.promptTitle}>Check a wire</Text>
-            <Text style={styles.promptHint}>Copper or aluminum THHN / THWN-2</Text>
+            <Text accessibilityRole="header" style={styles.promptTitle}>{t("Ampacity")}</Text>
+            <Text style={styles.promptHint}>{t("Copper or aluminum THHN / THWN-2").replace(" THHN", "\nTHHN")}</Text>
           </View>
+          {!stacked && <Conductor material={material} width={Math.min(width * 0.4, 183)} />}
         </View>
 
-        <View style={styles.segmented}>
+        <View style={[styles.segmented, stacked && styles.stacked]}>
           {(["copper", "aluminum"] as ConductorMaterial[]).map((option) => (
             <Pressable
               accessibilityRole="button"
@@ -158,26 +141,28 @@ export default function WireGuideScreen() {
             >
               <View style={[styles.materialDot, option === "aluminum" && styles.materialDotAluminum]} />
               <Text style={[styles.segmentText, material === option && styles.segmentTextSelected]}>
-                {option === "copper" ? "Copper" : "Aluminum"}
+                {option === "copper" ? t("Copper") : t("Aluminum")}
               </Text>
             </Pressable>
           ))}
         </View>
 
         <View style={styles.sectionHeading}>
-          <Text style={styles.sectionTitle}>Wire size</Text>
-          <Text style={styles.sectionHint}>Tap the marking on the conductor</Text>
+          <Text style={styles.sectionTitle}>{t("Wire size")}</Text>
+          <Text style={styles.sectionHint}>{t("Tap the marking on the conductor")}</Text>
         </View>
         <View style={styles.sizeRow}>
           {commonSizes.map((option) => (
             <Pressable
-              accessibilityLabel={`Wire size ${formatWireSize(option)}`}
+              accessibilityLabel={t("Wire size {{size}}", { size: formatWireSize(option) })}
               accessibilityRole="button"
               accessibilityState={{ selected: size === option }}
               key={option}
               onPress={() => chooseSize(option)}
               style={({ pressed }) => [
                 styles.sizeButton,
+                compact && styles.sizeGridButton,
+                stacked && styles.sizeLargeButton,
                 size === option && styles.sizeButtonSelected,
                 pressed && styles.pressed,
               ]}
@@ -188,7 +173,7 @@ export default function WireGuideScreen() {
             </Pressable>
           ))}
           <Pressable
-            accessibilityHint="Opens all supported wire sizes"
+            accessibilityHint={t("Opens all supported wire sizes")}
             accessibilityRole="button"
             accessibilityState={{ selected: selectedIsOther }}
             onPress={() => {
@@ -198,18 +183,21 @@ export default function WireGuideScreen() {
             style={({ pressed }) => [
               styles.sizeButton,
               styles.otherSizeButton,
+              compact && styles.sizeGridButton,
+              stacked && styles.sizeLargeButton,
               selectedIsOther && styles.sizeButtonSelected,
               pressed && styles.pressed,
             ]}
           >
             <Text style={[styles.otherSizeText, selectedIsOther && styles.sizeButtonTextSelected]}>
-              {selectedIsOther ? formatWireSize(size) : "Other"} ⌄
+              {selectedIsOther ? formatWireSize(size) : t("Other")}
             </Text>
+            <AppIcon name="down" size={15} color={selectedIsOther ? colors.inverseText : colors.primary} />
           </Pressable>
         </View>
 
         <Pressable
-          accessibilityHint="Opens equipment connection rating choices"
+          accessibilityHint={t("Opens equipment connection rating choices")}
           accessibilityRole="button"
           onPress={() => {
             pulse();
@@ -217,76 +205,74 @@ export default function WireGuideScreen() {
           }}
           style={({ pressed }) => [styles.connectionCard, pressed && styles.pressed]}
         >
-          <View style={styles.connectionIcon}><Text style={styles.connectionIconText}>T°</Text></View>
           <View style={styles.connectionCopy}>
-            <Text style={styles.connectionLabel}>EQUIPMENT CONNECTION</Text>
-            <Text style={styles.connectionValue}>
-              {lugRating === "unknown" ? "Not sure" : `${lugRating}°C marked`}
-            </Text>
+            <View style={styles.connectionTop}>
+              <Text style={styles.connectionLabel}>{sentenceCase(t("EQUIPMENT CONNECTION"))}</Text>
+              <View style={styles.connectionSelection}>
+                <Text style={styles.connectionValue}>
+                  {lugRating === "unknown" ? t("Not sure") : t("{{rating}}°C marked", { rating: lugRating })}
+                </Text>
+                <AppIcon name="right" size={17} color={colors.primary} />
+              </View>
+            </View>
             <Text style={styles.connectionHint}>
               {lugRating === "unknown"
-                ? `Using ${result.effectiveLugRating}°C until you check the lug`
-                : "Using the temperature marked on the equipment"}
+                ? t("Using {{rating}}°C until you check the lug", { rating: result.effectiveLugRating })
+                : t("Using the temperature marked on the equipment")}
             </Text>
           </View>
-          <Text style={styles.chevron}>⌄</Text>
         </Pressable>
 
         <View style={styles.resultCard}>
-          <View style={styles.resultGlow} />
+          <Text style={styles.resultTitle}>{sentenceCase(t("ALLOWABLE AMPACITY"))}</Text>
           <View style={styles.resultTopRow}>
-            <View>
-              <Text style={styles.resultEyebrow}>ALLOWABLE AMPACITY</Text>
-              <View style={styles.ampRow}>
-                <Text style={styles.ampValue}>{result.finalAmpacity}</Text>
-                <Text style={styles.ampUnit}>A</Text>
-              </View>
-            </View>
+            <Text accessibilityLiveRegion="polite" style={[styles.ampValue, compact && styles.ampCompact]}>
+              {result.finalAmpacity}<Text style={styles.ampUnit}> A</Text>
+            </Text>
             <View style={styles.resultWireBadge}>
               <Text style={styles.resultWireSize}>{formatWireSize(size)}</Text>
               <Text style={styles.resultWireMaterial}>{material === "copper" ? "CU" : "AL"}</Text>
             </View>
           </View>
 
-          <View style={styles.limitStrip}>
-            <View style={styles.limitDot} />
-            <Text style={styles.limitText}>{resultNote}</Text>
-          </View>
+          <Text style={styles.limitText}>{resultNote}</Text>
 
           <Text style={styles.resultContext}>
-            {material === "copper" ? "Copper" : "Aluminum"} THHN / THWN-2  •  {ambientLabel}  •  {conductorCountLabel} current-carrying
+            {t("{{material}} THHN / THWN-2 • {{ambient}} • {{count}} current-carrying", { material: material === "copper" ? t("Copper") : t("Aluminum"), ambient: ambientLabel, count: conductorCountLabel })}
           </Text>
 
           <Pressable
             accessibilityRole="button"
+            accessibilityState={{ expanded: showBreakdown }}
             onPress={() => {
               pulse();
               setShowBreakdown((current) => !current);
             }}
             style={({ pressed }) => [styles.breakdownButton, pressed && styles.pressed]}
           >
-            <Text style={styles.breakdownButtonText}>{showBreakdown ? "Hide calculation" : "Why this answer?"}</Text>
-            <Text style={styles.chevron}>{showBreakdown ? "⌃" : "⌄"}</Text>
+            <Text style={styles.breakdownButtonText}>{showBreakdown ? t("Hide calculation") : t("Why this answer?")}</Text>
+            <Chevron expanded={showBreakdown} action />
           </Pressable>
 
           {showBreakdown ? (
             <View style={styles.breakdown}>
-              <BreakdownRow label="90°C conductor starting value" value={`${result.baseAmpacity} A`} />
-              <BreakdownRow label={`Temperature factor (${ambientLabel})`} value={percent(result.ambientFactor)} />
-              <BreakdownRow label={`Grouping factor (${conductorCountLabel} conductors)`} value={percent(result.conductorFactor)} />
-              <BreakdownRow label="After heat and grouping" value={`${result.adjustedAmpacity.toFixed(1)} A`} />
-              <BreakdownRow label={`${result.effectiveLugRating}°C equipment limit`} value={`${result.terminationLimit} A`} />
+              <BreakdownRow label={t("90°C conductor starting value")} value={`${result.baseAmpacity} A`} />
+              <BreakdownRow label={t("Temperature factor ({{temperature}})", { temperature: ambientLabel })} value={percent(result.ambientFactor)} />
+              <BreakdownRow label={t("Grouping factor ({{count}} conductors)", { count: conductorCountLabel })} value={percent(result.conductorFactor)} />
+              <BreakdownRow label={t("After heat and grouping")} value={`${result.adjustedAmpacity.toFixed(1)} A`} />
+              <BreakdownRow label={t("{{rating}}°C equipment limit", { rating: result.effectiveLugRating })} value={`${result.terminationLimit} A`} />
               {result.smallWireLimit !== null ? (
-                <BreakdownRow label="Small-wire limit" value={`${result.smallWireLimit} A`} />
+                <BreakdownRow label={t("Small-wire limit")} value={`${result.smallWireLimit} A`} />
               ) : null}
               <View style={styles.breakdownRule} />
-              <BreakdownRow emphasis label="Lowest applicable limit" value={`${result.finalAmpacity} A`} />
+              <BreakdownRow emphasis label={t("Lowest applicable limit")} value={`${result.finalAmpacity} A`} />
             </View>
           ) : null}
         </View>
 
         <Pressable
           accessibilityRole="button"
+          accessibilityState={{ expanded: showAdvanced }}
           onPress={() => {
             pulse();
             setShowAdvanced((current) => !current);
@@ -294,52 +280,51 @@ export default function WireGuideScreen() {
           style={({ pressed }) => [styles.advancedHeader, pressed && styles.pressed]}
         >
           <View style={styles.advancedHeaderCopy}>
-            <Text style={styles.advancedEyebrow}>JOB CONDITIONS</Text>
-            <Text style={styles.advancedTitle}>Advanced adjustments</Text>
+            <Text style={styles.advancedEyebrow}>{t("JOB CONDITIONS")}</Text>
+            <Text style={styles.advancedTitle}>{t("Advanced adjustments")}</Text>
           </View>
-          {conditionsChanged ? <View style={styles.activeBadge}><Text style={styles.activeBadgeText}>ON</Text></View> : null}
-          <Text style={styles.chevron}>{showAdvanced ? "⌃" : "⌄"}</Text>
+          {conditionsChanged ? <View style={styles.activeBadge}><Text style={styles.activeBadgeText}>{t("ON")}</Text></View> : null}
+          <Chevron expanded={showAdvanced} />
         </Pressable>
 
         {showAdvanced ? (
           <View style={styles.advancedCard}>
             <SettingRow
-              hint="Air around the conductor"
-              label="Temperature"
+              hint={t("Air around the conductor")}
+              label={t("Temperature")}
               onPress={() => setSheet("ambient")}
               value={ambientLabel}
             />
             <View style={styles.settingRule} />
             <SettingRow
-              hint="In this raceway or cable"
-              label="Current-carrying wires"
+              hint={t("In this raceway or cable")}
+              label={t("Current-carrying wires")}
               onPress={() => setSheet("conductors")}
               value={conductorCountLabel}
             />
             <Text style={styles.advancedHelp}>
-              Equipment grounds do not count here. Neutrals can count in some systems—verify when unsure.
-            </Text>
+              {t("Equipment grounds do not count here. Neutrals can count in some systems—verify when unsure.")}</Text>
             {conditionsChanged ? (
               <Pressable
                 accessibilityRole="button"
                 onPress={resetConditions}
                 style={({ pressed }) => [styles.resetButton, pressed && styles.pressed]}
               >
-                <Text style={styles.resetButtonText}>Reset job conditions</Text>
+                <Text style={styles.resetButtonText}>{t("Reset job conditions")}</Text>
               </Pressable>
             ) : null}
           </View>
         ) : null}
 
         <View style={styles.referenceNote}>
-          <Text style={styles.referenceTitle}>FIELD REFERENCE</Text>
+          <Text style={styles.referenceTitle}>{t("FIELD REFERENCE")}</Text>
           <Text style={styles.referenceText}>
-            This checks conductor ampacity—it does not automatically choose a breaker. Continuous loads, equipment rules, cable type, installation method, local requirements, and job specifications can change the final design. Verify labels and conditions before installation.
-          </Text>
+            {t("This checks conductor ampacity—it does not automatically choose a breaker. Continuous loads, equipment rules, cable type, installation method, local requirements, and job specifications can change the final design. Verify labels and conditions before installation.")}</Text>
         </View>
-      </ScrollView>
+      </ScrollView>}
 
       <SelectionSheet
+        reduceMotion={reduceMotion}
         kind={sheet}
         material={material}
         onClose={() => setSheet(null)}
@@ -368,8 +353,23 @@ export default function WireGuideScreen() {
   );
 }
 
+// The translation catalog stores legacy section labels in all caps.
+function sentenceCase(label: string) {
+  return label.slice(0, 1) + label.slice(1).toLowerCase();
+}
+
+function Chevron({ expanded, action = false }: { expanded: boolean; action?: boolean }) {
+  const { theme: { colors } } = useAppTheme();
+  return (
+    <View style={{ transform: [{ rotate: expanded ? "-90deg" : "0deg" }] }}>
+      <AppIcon name="right" size={20} color={action ? colors.inverseText : colors.primary} />
+    </View>
+  );
+}
+
 function SettingRow({ hint, label, onPress, value }: { hint: string; label: string; onPress: () => void; value: string }) {
   const styles = useStyles();
+  const { theme: { colors } } = useAppTheme();
 
   return (
     <Pressable
@@ -385,7 +385,7 @@ function SettingRow({ hint, label, onPress, value }: { hint: string; label: stri
         <Text style={styles.settingHint}>{hint}</Text>
       </View>
       <Text style={styles.settingValue}>{value}</Text>
-      <Text style={styles.chevron}>›</Text>
+      <AppIcon name="right" size={17} color={colors.primary} />
     </Pressable>
   );
 }
@@ -402,6 +402,7 @@ function BreakdownRow({ emphasis = false, label, value }: { emphasis?: boolean; 
 }
 
 type SelectionSheetProps = {
+  reduceMotion: boolean;
   kind: SheetKind;
   material: ConductorMaterial;
   onClose: () => void;
@@ -417,6 +418,7 @@ type SelectionSheetProps = {
 
 function SelectionSheet(props: SelectionSheetProps) {
   const styles = useStyles();
+  const { t } = useI18n();
 
   const titles: Record<Exclude<SheetKind, null>, { eyebrow: string; title: string }> = {
     ambient: { eyebrow: "SURROUNDING AIR", title: "Temperature" },
@@ -427,27 +429,28 @@ function SelectionSheet(props: SelectionSheetProps) {
   const heading = props.kind ? titles[props.kind] : titles.size;
 
   return (
-    <Modal animationType="slide" onRequestClose={props.onClose} transparent visible={props.kind !== null}>
+    <Modal animationType={props.reduceMotion ? "none" : "slide"} onRequestClose={props.onClose} transparent visible={props.kind !== null}>
       <SafeAreaProvider>
         <SafeAreaView edges={["top", "bottom"]} style={styles.modalSafe}>
-          <Pressable style={styles.modalScrim} onPress={props.onClose} feedback="none" />
+          <Pressable accessible={false} style={styles.modalScrim} onPress={props.onClose} feedback="none" />
           <View style={styles.sheet}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
               <View style={styles.sheetHeadingCopy}>
-                <Text style={styles.sheetEyebrow}>{heading.eyebrow}</Text>
-                <Text style={styles.sheetTitle}>{heading.title}</Text>
+                <Text style={styles.sheetEyebrow}>{t(heading.eyebrow)}</Text>
+                <Text accessibilityRole="header" style={styles.sheetTitle}>{t(heading.title)}</Text>
               </View>
               <Pressable accessibilityRole="button" onPress={props.onClose} style={styles.doneButton}>
-                <Text style={styles.doneButtonText}>Done</Text>
+                <Text style={styles.doneButtonText}>{t("Done")}</Text>
               </Pressable>
             </View>
 
             {props.kind === "size" ? (
-              <ScrollView contentContainerStyle={styles.sizeGrid} showsVerticalScrollIndicator={false}>
+              <ScrollView contentContainerStyle={styles.sizeGrid}>
                 {getAmpacityRows(props.material).map(({ size: option }) => (
                   <Pressable
                     accessibilityRole="button"
+                    accessibilityState={{ selected: props.selectedSize === option }}
                     key={option}
                     onPress={() => props.onSelectSize(option)}
                     style={({ pressed }) => [
@@ -465,7 +468,7 @@ function SelectionSheet(props: SelectionSheetProps) {
             ) : null}
 
             {props.kind === "lug" ? (
-              <View style={styles.optionList}>
+              <ScrollView contentContainerStyle={styles.optionList}>
                 {([
                   { id: "unknown" as const, label: "Not sure", hint: "Uses a conservative default until you check" },
                   { id: "60" as const, label: "60°C marked", hint: "Equipment terminal or conductor limit" },
@@ -473,24 +476,24 @@ function SelectionSheet(props: SelectionSheetProps) {
                   { id: "90" as const, label: "90°C marked", hint: "Use only when the equipment connection is marked 90°C" },
                 ]).map((option) => (
                   <SheetOption
-                    hint={option.hint}
+                    hint={t(option.hint)}
                     key={option.id}
-                    label={option.label}
+                    label={t(option.label)}
                     onPress={() => props.onSelectLug(option.id)}
                     selected={props.selectedLug === option.id}
                   />
                 ))}
-                <Text style={styles.sheetHelp}>Look for a temperature marking on the breaker, lug, or equipment instructions.</Text>
-              </View>
+                <Text style={styles.sheetHelp}>{t("Look for a temperature marking on the breaker, lug, or equipment instructions.")}</Text>
+              </ScrollView>
             ) : null}
 
             {props.kind === "ambient" ? (
-              <ScrollView contentContainerStyle={styles.optionList} showsVerticalScrollIndicator={false}>
+              <ScrollView contentContainerStyle={styles.optionList}>
                 {AMBIENT_OPTIONS.map((option) => (
                   <SheetOption
-                    hint={option.factor90 === 1 ? "Normal reference range" : `${percent(option.factor90)} adjustment factor`}
+                    hint={option.factor90 === 1 ? t("Normal reference range") : t("{{factor}} adjustment factor", { factor: percent(option.factor90) })}
                     key={option.id}
-                    label={option.label}
+                    label={t(option.label)}
                     onPress={() => props.onSelectAmbient(option.id)}
                     selected={props.selectedAmbient === option.id}
                   />
@@ -499,17 +502,17 @@ function SelectionSheet(props: SelectionSheetProps) {
             ) : null}
 
             {props.kind === "conductors" ? (
-              <View style={styles.optionList}>
+              <ScrollView contentContainerStyle={styles.optionList}>
                 {CONDUCTOR_COUNT_OPTIONS.map((option) => (
                   <SheetOption
-                    hint={option.factor === 1 ? "No grouping reduction" : `${percent(option.factor)} adjustment factor`}
+                    hint={option.factor === 1 ? t("No grouping reduction") : t("{{factor}} adjustment factor", { factor: percent(option.factor) })}
                     key={option.id}
-                    label={`${option.label} conductors`}
+                    label={t("{{count}} conductors", { count: option.label })}
                     onPress={() => props.onSelectConductors(option.id)}
                     selected={props.selectedConductors === option.id}
                   />
                 ))}
-              </View>
+              </ScrollView>
             ) : null}
           </View>
         </SafeAreaView>
@@ -532,7 +535,7 @@ function SheetOption({ hint, label, onPress, selected }: { hint: string; label: 
         <Text style={[styles.sheetOptionTitle, selected && styles.sheetOptionTextSelected]}>{label}</Text>
         <Text style={styles.sheetOptionHint}>{hint}</Text>
       </View>
-      {selected ? <Text style={styles.sheetCheck}>✓</Text> : <Text style={styles.chevron}>›</Text>}
+      {selected && <Text style={styles.sheetCheck}>✓</Text>}
     </Pressable>
   );
 }

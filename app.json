@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "Electrician Toolbox",
+    "name": "WirIQ",
     "slug": "electrician-toolbox",
-    "version": "0.9.1",
+    "version": "0.9.5",
     "orientation": "portrait",
     "icon": "./assets/images/electrician-toolbox-icon.png",
     "scheme": "electriciantoolbox",
@@ -41,7 +41,9 @@
             "backgroundColor": "#171E1B"
           }
         }
-      ]
+      ],
+      "expo-sharing",
+      ["expo-localization", { "supportedLocales": ["en", "es"] }]
     ],
     "experiments": {
       "typedRoutes": true,

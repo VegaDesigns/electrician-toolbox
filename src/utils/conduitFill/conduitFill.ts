@@ -1,3 +1,4 @@
+// Scope, source-edition gaps, and review status: docs/ELECTRICAL_REFERENCE_REGISTER.md
 export type ConduitType = "emt" | "pvc40" | "rmc" | "imc" | "pvc80";
 
 export type ConduitSize =
@@ -194,26 +195,27 @@ export function calculateConduitFill(
     (sum, { quantity }) => sum + Math.floor(quantity),
     0,
   );
-  const usedArea = normalizedWires.reduce(
-    (sum, { quantity, size }) => sum + Math.floor(quantity) * THHN_AREAS[size],
+  // Compare areas in integer ten-thousandths of a square inch. A conductor
+  // split across multiple rows must not change an exact-boundary result.
+  const usedUnits = normalizedWires.reduce(
+    (sum, { quantity, size }) => sum + Math.floor(quantity) * Math.round(THHN_AREAS[size] * 10000),
     0,
   );
   const conduitArea = CONDUIT_AREAS[conduitType][conduitSize];
   const fillLimitPercent = getFillLimitPercent(conductorCount);
-  // Table 4 publishes its square-inch limits to three decimal places.
-  const allowableArea = Math.round(
-    conduitArea * (fillLimitPercent / 100) * 1000,
-  ) / 1000;
-  const remainingArea = Math.max(0, allowableArea - usedArea);
+  // Preserve the existing three-decimal allowance and round it only once.
+  const conduitThousandths = Math.round(conduitArea * 1000);
+  const allowedUnits = Math.round(conduitThousandths * fillLimitPercent / 100) * 10;
+  const usedArea = usedUnits / 10000;
 
   return {
-    allowableArea,
+    allowableArea: allowedUnits / 10000,
     conductorCount,
     conduitArea,
     fillLimitPercent,
     fillPercent: conduitArea ? (usedArea / conduitArea) * 100 : 0,
-    fits: conductorCount > 0 && usedArea <= allowableArea,
-    remainingArea,
+    fits: conductorCount > 0 && usedUnits <= allowedUnits,
+    remainingArea: Math.max(0, allowedUnits - usedUnits) / 10000,
     usedArea,
   };
 }
@@ -240,7 +242,16 @@ export function getMaxAdditionalConductors(
       ...wires,
       { quantity: additional + 1, size: additionalSize },
     ];
-    if (!calculateConduitFill(conduitType, conduitSize, candidate).fits) break;
+    if (!calculateConduitFill(conduitType, conduitSize, candidate).fits) {
+      // The allowance rises from 31% to 40% at three conductors. Check that
+      // transition before concluding that no larger count can fit.
+      if (calculateConduitFill(conduitType, conduitSize, candidate).conductorCount === 2 &&
+          calculateConduitFill(conduitType, conduitSize, [...wires, { quantity: additional + 2, size: additionalSize }]).fits) {
+        additional += 2;
+        continue;
+      }
+      break;
+    }
     additional += 1;
   }
 

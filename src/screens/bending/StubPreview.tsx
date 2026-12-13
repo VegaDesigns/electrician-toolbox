@@ -1,3 +1,5 @@
+import { useMeasurementI18n } from "./measurementI18n";
+import { BendSummary } from "./BendSummary";
 import { FeedbackPressable as Pressable } from "../../components/FeedbackPressable";
 import { ReferenceColors, useAppTheme } from "../../theme";
 import React, { useState } from "react";
@@ -50,6 +52,7 @@ function Label({
   children: string;
   muted?: boolean;
 }) {
+  const { t } = useMeasurementI18n();
   const { theme: { colors: Colors } } = useAppTheme();
 
   return (
@@ -62,7 +65,7 @@ function Label({
       fontWeight="600"
       textAnchor="middle"
     >
-      {children}
+      {t(children)}
     </SvgText>
   );
 }
@@ -104,6 +107,7 @@ export function StubPreview({
   onFinishedChange,
   copied,
   onCopy,
+  onGuideOpen,
   onHelp,
 }: {
   result: Result;
@@ -112,8 +116,10 @@ export function StubPreview({
   onFinishedChange: (value: boolean) => void;
   copied: boolean;
   onCopy: () => void;
+  onGuideOpen: (buttonY: number) => void;
   onHelp: () => void;
 }) {
+  const { t } = useMeasurementI18n();
   const styles = useStyles();
   const { theme: { colors: Colors } } = useAppTheme();
 
@@ -130,7 +136,7 @@ export function StubPreview({
   const instruction = !guided
     ? finished
       ? "Check the outside height and resting angle after springback."
-      : "Arrow on the amber mark; hook toward the short end."
+      : "Arrow on the highlighted mark; hook toward the short end."
     : step === "bend"
       ? "Arrow on the mark, hook toward the short end. Bend to a resting 90° after springback."
       : finished
@@ -145,26 +151,30 @@ export function StubPreview({
   }
   return (
     <View>
-      <PreviewControls guided={guided} finished={finished} steps={steps.map(s => names[s])}
+      <BendSummary title={t("Bend mark from tip")}
+        value={`${isRounded(r.value, precision) ? "≈ " : ""}${f(r.value)}`}
+        detail={t(`${f(r.height)} target − ${f(r.deduction)} deduction`)}
+        copied={copied} onCopy={onCopy} />
+      <PreviewControls onGuideOpen={onGuideOpen} guided={guided} finished={finished} steps={steps.map(s => names[s])}
         step={steps.indexOf(active)} onView={value => { setStep("mark"); onFinishedChange(value); }}
         onGuide={() => { setGuided(!guided); setStep(guided ? "mark" : "measure"); onFinishedChange(false); }}
         onStep={selectStep} />
       <View style={styles.stage}>
         <Svg
           width="100%"
-          height={280}
+          height={260}
           viewBox="0 0 400 290"
-          accessibilityLabel={`${names[active]}: ${instruction}`}
+          accessibilityLabel={`${t(names[active])}: ${t(instruction)}`}
         >
           <Defs>
             <LinearGradient id="stub-floor" x1="0" y1="0" x2="1" y2="1">
-              <Stop offset="0" stopColor={Colors.diagramBackground} />
-              <Stop offset="1" stopColor={Colors.surface2} />
+              <Stop offset="0" stopColor={Colors.bg} />
+              <Stop offset="1" stopColor={Colors.surface} />
             </LinearGradient>
             <LinearGradient id="stub-rim" x1="0" y1="0" x2="1" y2="1">
-              <Stop offset="0" stopColor={ReferenceColors.colorF1F4F5} />
-              <Stop offset="0.45" stopColor={ReferenceColors.color8799A7} />
-              <Stop offset="1" stopColor={ReferenceColors.color354552} />
+              <Stop offset="0" stopColor={ReferenceColors.conduitSteel[7]} />
+              <Stop offset="0.45" stopColor={ReferenceColors.conduitSteel[10]} />
+              <Stop offset="1" stopColor={ReferenceColors.conduitSteel[16]} />
             </LinearGradient>
           </Defs>
           <Rect width={400} height={290} rx={14} fill="url(#stub-floor)" />
@@ -175,8 +185,8 @@ export function StubPreview({
               x2={x}
               y1={15}
               y2={275}
-              stroke={Colors.diagramGrid}
-              strokeOpacity={0.035}
+              stroke={Colors.textMuted}
+              strokeOpacity={0.09}
             />
           ))}
           {[35, 85, 135, 185, 235, 285].map((y) => (
@@ -186,8 +196,8 @@ export function StubPreview({
               x2={385}
               y1={y}
               y2={y}
-              stroke={Colors.diagramGrid}
-              strokeOpacity={0.035}
+              stroke={Colors.textMuted}
+              strokeOpacity={0.09}
             />
           ))}
           <G transform="translate(2 8)">
@@ -208,26 +218,16 @@ export function StubPreview({
           </G>
           <Path
             d={pipePath(amount)}
-            stroke={ReferenceColors.color2B3944}
+            stroke={ReferenceColors.conduitSteel[0]}
             strokeWidth={20}
             fill="none"
           />
-          {[
-            [-8, ReferenceColors.color657A8C],
-            [-6, ReferenceColors.colorA0AFBA],
-            [-4, ReferenceColors.colorDCE3E7],
-            [-2, ReferenceColors.colorB9C6CF],
-            [0, ReferenceColors.color8E9FAB],
-            [2, ReferenceColors.color758995],
-            [4, ReferenceColors.color5B707F],
-            [6, ReferenceColors.color425967],
-            [8, ReferenceColors.color293D4A],
-          ].map(([o, color]) => (
+          {[-8, -6, -4, -2, 0, 2, 4, 6, 8].map(offset => (
             <Path
-              key={o}
-              d={pipePath(amount, Number(o))}
-              stroke={String(color)}
-              strokeWidth={2.4}
+              key={offset}
+              d={pipePath(amount, offset)}
+              stroke={ReferenceColors.conduitSteel[10 + offset]}
+              strokeWidth={2.5}
               fill="none"
             />
           ))}
@@ -281,9 +281,9 @@ export function StubPreview({
           {annotations && !finished && (
             <G>
               <Label x={200} y={42}>
-                {step === "measure"
+                {t(step === "measure"
                   ? "MEASURE FROM THE TIP"
-                  : `Bend mark · ${f(r.value)} from tip`}
+                  : `Bend mark · ${f(r.value)} from tip`)}
               </Label>
               <Line
                 x1={50}
@@ -305,12 +305,10 @@ export function StubPreview({
                 x1={50}
                 x2={290}
                 y={110}
-                label={`Target ${f(r.height)}`}
+                label={t(`Target ${f(r.height)}`)}
                 muted={step !== "measure"}
               />
-              <Label x={50} y={203} muted>
-                TIP
-              </Label>
+              <Label x={50} y={203} muted>{t("TIP")}</Label>
               {step !== "measure" ? (
                 <G>
                   <Line
@@ -329,20 +327,16 @@ export function StubPreview({
                   <Label
                     x={230}
                     y={252}
-                  >{`Deduct ${f(r.deduction)} toward tip`}</Label>
+                  >{t(`Deduct ${f(r.deduction)} toward tip`)}</Label>
                 </G>
               ) : (
-                <Label x={200} y={252} muted>
-                  Target only · deduct before marking
-                </Label>
+                <Label x={200} y={252} muted>{t("Target only · deduct before marking")}</Label>
               )}
             </G>
           )}
           {annotations && finished && (
             <G>
-              <Label x={235} y={25}>
-                OUTSIDE HEIGHT
-              </Label>
+              <Label x={235} y={25}>{t("OUTSIDE HEIGHT")}</Label>
               <Path
                 d={`M${tip.x - 12} ${tip.y} H126 V${end.y + 10} H210 M126 ${tip.y} l-3 5 m3 -5 l3 5 M126 ${end.y + 10} l-3 -5 m3 5 l3 -5`}
                 stroke={Colors.primary}
@@ -364,43 +358,25 @@ export function StubPreview({
           )}
         </Svg>
       </View>
-      <View style={styles.summary}>
-        <View style={styles.summaryText}>
-          <Text
-            style={styles.calculation}
-          >{`${f(r.height)} − ${f(r.deduction)} ${isRounded(r.value, precision) ? "≈" : "="} ${f(r.value)}`}</Text>
-          <Text style={styles.legend}>Target − deduction = mark</Text>
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={copied ? "Copied result" : "Copy result"}
-          onPress={onCopy}
-          style={({ pressed }) => [styles.copy, { opacity: pressed ? 0.7 : 1 }]}
-        >
-          <Text style={styles.copyText}>{copied ? "Copied ✓" : "Copy"}</Text>
-        </Pressable>
-      </View>
       <View style={styles.caption}>
-        <Text style={styles.captionText}>{instruction}</Text>
+        <Text style={styles.captionText}>{t(instruction)}</Text>
       </View>
       {guided && <GuideNavigation step={steps.indexOf(active)} count={steps.length} onStep={selectStep} />}
       <View style={styles.footer}>
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Bender help and references"
+          accessibilityLabel={t("Bender help and references")}
           onPress={onHelp}
           style={({ pressed }) => [
             styles.textButton,
             { opacity: pressed ? 0.7 : 1 },
           ]}
         >
-          <Text style={styles.helpText}>Help</Text>
+          <Text style={styles.helpText}>{t("Help")}</Text>
         </Pressable>
       </View>
-      <Text style={styles.hint}>
-        Verify your bender’s deduction · Drawing not to scale
-      </Text>
+      <Text style={styles.hint}>{t("Verify your bender’s deduction · Drawing not to scale")}</Text>
     </View>
   );
 }

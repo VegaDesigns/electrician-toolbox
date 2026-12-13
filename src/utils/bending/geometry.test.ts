@@ -2,7 +2,7 @@ import { fitForDraft, minimumOffsetHeight, reviewFit } from "./feasibility";
 import { guideGeometry, backPreviewGeometry } from "./guideGeometry";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ANGLES, BENDS, calculate, initialDraft, parseInches } from "./bending";
+import { ANGLES, BENDS, calculate, initialDraft, inputInches, parseInches } from "./bending";
 import { bendPresentation } from "./presentation";
 import type { Result } from "./bending";
 import {
@@ -180,6 +180,27 @@ test("rounding collisions are withheld and checked on absolute mark positions", 
   const normal = calculate("offset", initialDraft("offset"), 6, "field", 16).result!;
   assert.equal(reviewFit("offset", normal, 1, 16).issues.length, 0);
   assert.ok(Math.abs(minimumOffsetHeight(4, 60) - 4) < 1e-8);
+});
+test("secondary cautions cannot reveal marks hidden by a precision collision", () => {
+  const draft = { ...initialDraft("offset"), height: "0.01", location: "20", angle: 30 as const };
+  const tiny = calculate("offset", draft, 6, "field", 16).result!;
+  const review = reviewFit("offset", tiny, 1, 16);
+  assert.ok(review.issues.some(issue => issue.blocksLayout));
+  assert.ok(review.issues.some(issue => issue.title === "Check tool clearance"));
+  for (const issue of review.issues) assert.doesNotMatch(issue.message, /[0-9]″/);
+});
+test("input dimensions keep digits and fractions below tape precision", () => {
+  assert.equal(inputInches("6", 16), "6″");
+  assert.equal(inputInches("6.03", 16), "6.03″");
+  assert.equal(inputInches("6 1/32", 16), "6 1/32″");
+  assert.equal(inputInches("0.01", 16), "0.01″");
+  assert.equal(inputInches("6.5", 16), "6 1/2″");
+});
+test("zero spacing is withheld even when absolute marks round to different positions", () => {
+  const draft = { ...initialDraft("saddle4"), height: "6.01", bridge: "0.02", location: "20" };
+  const result = calculate("saddle4", draft, 6, "field", 16).result!;
+  assert.notEqual(Math.round(result.marks[1].at * 16), Math.round(result.marks[2].at * 16));
+  assert.ok(reviewFit("saddle4", result, 1, 16).issues.some(issue => issue.blocksLayout));
 });
 test("back-to-back animation preserves the existing bend and star mark, with no clipped frames", () => {
   for (let i = 0; i <= 100; i++) {

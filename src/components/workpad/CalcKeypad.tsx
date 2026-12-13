@@ -1,9 +1,13 @@
+import { useMeasurementI18n } from "../../screens/bending/measurementI18n";
 import { FeedbackPressable as Pressable } from "../FeedbackPressable";
-import { Space , Radius, FontSize } from "../../theme/tokens";
+import Svg, { Path } from "react-native-svg";
+import { Space, Radius, FontSize } from "../../theme/tokens";
 import { useAppTheme, defineStyles } from "../../theme";
 import React, { useRef, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import type { CalcKey } from "../../utils/calc/engine";
+import { COMMON_FRACTIONS, type FractionSpec } from "../../utils/calc/fractions";
+export type { FractionSpec } from "../../utils/calc/fractions";
 
 type Props = {
   onKeyPress: (key: CalcKey) => void;
@@ -12,8 +16,6 @@ type Props = {
   fractionMode?: boolean;
   compact?: boolean;
 };
-
-export type FractionSpec = { label: string; value: number };
 
 type KeySpec = {
   key: CalcKey;
@@ -30,20 +32,9 @@ const ROWS: KeySpec[][] = [
   ],
   [{ key: "7" }, { key: "8" }, { key: "9" }, { key: "÷" }],
   [{ key: "4" }, { key: "5" }, { key: "6" }, { key: "×" }],
-  [{ key: "1" }, { key: "2" }, { key: "3" }, { key: "-" }],
-  [{ key: "0" }, { key: "." }, { key: "FRAC", label: "frac" }, { key: "+" }],
+  [{ key: "1" }, { key: "2" }, { key: "3" }, { key: "-", label: "−" }],
+  [{ key: "0" }, { key: "." }, { key: "FRAC", label: "½" }, { key: "+" }],
   [{ key: "=", span: 4 }],
-];
-
-const COMMON_FRACTIONS: FractionSpec[] = [
-  { label: "1/16", value: 1 / 16 },
-  { label: "1/8", value: 1 / 8 },
-  { label: "1/4", value: 1 / 4 },
-  { label: "3/8", value: 3 / 8 },
-  { label: "1/2", value: 1 / 2 },
-  { label: "5/8", value: 5 / 8 },
-  { label: "3/4", value: 3 / 4 },
-  { label: "7/8", value: 7 / 8 },
 ];
 
 export default function CalcKeypad({
@@ -53,6 +44,7 @@ export default function CalcKeypad({
   fractionMode = false,
   compact = false,
 }: Props) {
+  const { t } = useMeasurementI18n();
   const styles = useStyles();
   const { theme: { colors: Colors } } = useAppTheme();
 
@@ -115,7 +107,7 @@ export default function CalcKeypad({
 
     return (
       <View
-        accessibilityLabel="Fraction keypad"
+        accessibilityLabel={t("Fraction keypad")}
         style={[styles.container, compact && styles.containerCompact]}
       >
         <View
@@ -126,7 +118,7 @@ export default function CalcKeypad({
           ]}
         >
           <Pressable
-            accessibilityLabel="Return to number keypad"
+            accessibilityLabel={t("Return to number keypad")}
             accessibilityRole="button"
             hitSlop={4}
             onPress={exitFractionMode}
@@ -137,7 +129,7 @@ export default function CalcKeypad({
               pressed && styles.pressed,
             ]}
           >
-            <Text style={styles.backKeyText}>← Back</Text>
+            <Text style={styles.backKeyText}>{t("← Back")}</Text>
           </Pressable>
 
           {ROWS[0].slice(1).map((item) => (
@@ -150,7 +142,7 @@ export default function CalcKeypad({
           ))}
         </View>
 
-        <Text style={styles.fractionSectionLabel}>Common fractions</Text>
+        <Text style={styles.fractionSectionLabel}>{t("Common fractions")}</Text>
 
         {fractionRows.map((row, rowIndex) => (
           <View
@@ -182,13 +174,13 @@ export default function CalcKeypad({
             compact && styles.customFractionCardCompact,
           ]}
         >
-          <Text style={styles.customFractionTitle}>Custom fraction</Text>
+          <Text style={styles.customFractionTitle}>{t("Custom fraction")}</Text>
 
           <View style={styles.customFractionRow}>
             <View style={styles.customField}>
-              <Text style={styles.customFieldLabel}>Top</Text>
+              <Text style={styles.customFieldLabel}>{t("Top")}</Text>
               <TextInput
-                accessibilityLabel="Custom fraction numerator"
+                accessibilityLabel={t("Custom fraction numerator")}
                 keyboardType="number-pad"
                 maxLength={3}
                 onChangeText={(value) =>
@@ -209,9 +201,9 @@ export default function CalcKeypad({
             </Text>
 
             <View style={styles.customField}>
-              <Text style={styles.customFieldLabel}>Bottom</Text>
+              <Text style={styles.customFieldLabel}>{t("Bottom")}</Text>
               <TextInput
-                accessibilityLabel="Custom fraction denominator"
+                accessibilityLabel={t("Custom fraction denominator")}
                 keyboardType="number-pad"
                 maxLength={3}
                 onChangeText={(value) =>
@@ -229,7 +221,7 @@ export default function CalcKeypad({
             </View>
 
             <Pressable
-              accessibilityLabel="Add custom fraction"
+              accessibilityLabel={t("Add custom fraction")}
               accessibilityRole="button"
               onPress={submitCustomFraction}
               style={({ pressed }) => [
@@ -237,13 +229,13 @@ export default function CalcKeypad({
                 pressed && styles.pressed,
               ]}
             >
-              <Text style={styles.customAddKeyText}>Add</Text>
+              <Text style={styles.customAddKeyText}>{t("Add")}</Text>
             </Pressable>
           </View>
 
           {!!customError && (
             <Text accessibilityRole="alert" style={styles.customError}>
-              {customError}
+              {t(customError)}
             </Text>
           )}
         </View>
@@ -254,7 +246,7 @@ export default function CalcKeypad({
   return (
     <View style={[styles.container, compact && styles.containerCompact]}>
       {ROWS.map((row, rowIndex) => (
-        <View key={rowIndex} style={styles.row}>
+        <View key={rowIndex} style={[styles.row, compact && styles.rowCompact]}>
           {row.map((item) => (
             <KeyButton
               key={`${item.key}-${rowIndex}`}
@@ -288,11 +280,12 @@ function FractionButton({
   fraction: FractionSpec;
   onPress: () => void;
 }) {
+  const { t } = useMeasurementI18n();
   const styles = useStyles();
 
   return (
     <Pressable
-      accessibilityLabel={`${fraction.label} inch`}
+      accessibilityLabel={t(`${fraction.label} inch`)}
       accessibilityRole="button"
       onPress={onPress}
       style={({ pressed }) => [
@@ -316,14 +309,16 @@ function KeyButton({
   compact: boolean;
   onPress: () => void;
 }) {
+  const { t } = useMeasurementI18n();
   const styles = useStyles();
 
+  const { theme: { colors } } = useAppTheme();
   const variant = getVariant(item.key);
   const label = item.label ?? item.key;
 
   return (
     <Pressable
-      accessibilityLabel={getAccessibilityLabel(item.key)}
+      accessibilityLabel={t(getAccessibilityLabel(item.key))}
       accessibilityRole="button"
       onPress={onPress}
       style={({ pressed }) => [
@@ -333,23 +328,25 @@ function KeyButton({
         variant === "operator" && styles.keyOperator,
         variant === "primary" && styles.keyPrimary,
         variant === "utility" && styles.keyUtility,
-        variant === "unit" && styles.keyUnit,
-        variant === "danger" && styles.keyDanger,
         pressed && styles.pressed,
       ]}
       hitSlop={4}
     >
-      <Text
-        style={[
-          styles.keyText,
-          variant === "operator" && styles.keyTextOperator,
-          variant === "primary" && styles.keyTextPrimary,
-          variant === "danger" && styles.keyTextDanger,
-          variant === "unit" && styles.keyTextUnit,
-        ]}
-      >
-        {label}
-      </Text>
+      {item.key === "⌫" ? (
+        <Svg width={25} height={25} viewBox="0 0 24 24" accessible={false}>
+          <Path d="M20 4.8H9a2 2 0 0 0-1.6.8L2.2 12l5.2 6.4a2 2 0 0 0 1.6.8h11a1.8 1.8 0 0 0 1.8-1.8V6.6A1.8 1.8 0 0 0 20 4.8Z M11 9l6 6m0-6-6 6"
+            stroke={colors.text} strokeWidth={1.65} strokeLinejoin="round" strokeLinecap="round" fill="none" />
+        </Svg>
+      ) : (
+        <Text style={[
+            styles.keyText,
+            variant === "operator" && styles.keyTextOperator,
+            variant === "primary" && styles.keyTextPrimary,
+            variant === "utility" && styles.keyTextUtility,
+          ]}>
+          {label}
+        </Text>
+      )}
     </Pressable>
   );
 }
@@ -363,7 +360,7 @@ function getAccessibilityLabel(key: CalcKey): string {
     FRAC: "Choose fraction",
     "×": "Multiply",
     "÷": "Divide",
-    "+": "Add",
+    "+": "Add numbers",
     "-": "Subtract",
     "=": "Calculate",
     ".": "Decimal point",
@@ -372,95 +369,35 @@ function getAccessibilityLabel(key: CalcKey): string {
   return labels[key] ?? key;
 }
 
-type Variant =
-  | "default"
-  | "operator"
-  | "primary"
-  | "utility"
-  | "unit"
-  | "danger";
+type Variant = "default" | "operator" | "primary" | "utility";
 
 function getVariant(k: CalcKey): Variant {
   if (k === "=") return "primary";
-
-  if (k === "+" || k === "-" || k === "×" || k === "÷") {
-    return "operator";
-  }
-
-  if (k === "FT" || k === "IN") {
-    return "unit";
-  }
-
-  if (k === "⌫") return "utility";
-
-  if (k === "C") return "danger";
-
+  if (k === "+" || k === "-" || k === "×" || k === "÷") return "operator";
+  if (k === "FT" || k === "IN" || k === "⌫" || k === "C") return "utility";
   return "default";
 }
 
 const useStyles = defineStyles(({ colors: Colors }) => ({
-  container: {
-    flexGrow: 1,
-    minHeight: 390,
-    maxHeight: 580,
-    gap: Space.xs,
-  },
-
-  containerCompact: {
-    minHeight: 310,
-  },
-
-  row: {
-    flex: 1,
-    flexDirection: "row",
-    gap: Space.xs,
-  },
-
+  container: { flexGrow: 1, minHeight: 358, maxHeight: 624, gap: 9 },
+  containerCompact: { minHeight: 328, gap: 8 },
+  row: { flex: 1, flexDirection: "row", gap: 10, minHeight: 48 },
+  rowCompact: { gap: 8 },
   keyBase: {
     flex: 1,
     minHeight: 52,
-    borderRadius: Radius.pill,
+    borderRadius: Radius.card,
     backgroundColor: Colors.key,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 0,
-    borderColor: Colors.border,
-
-  },
-
-  keyFull: {
-    flex: 4.25,
-  },
-
-  keyCompact: {
-    minHeight: 44,
-    borderRadius: Radius.card,
-  },
-
-  keyOperator: {
-    backgroundColor: Colors.keyOperator,
-  },
-
-  keyPrimary: {
-    backgroundColor: Colors.action,
-    borderColor: Colors.primary,
-
-  },
-
-  keyUtility: {
-    backgroundColor: Colors.keyUtility,
-  },
-
-  keyUnit: {
-    backgroundColor: Colors.keyUtility,
     borderWidth: 1,
-    borderColor: Colors.borderStrong,
-  },
-
-  keyDanger: {
-    backgroundColor: Colors.keyUtility,
     borderColor: Colors.border,
   },
+  keyFull: { flex: 4.25 },
+  keyCompact: { minHeight: 48, borderRadius: Radius.control },
+  keyOperator: { backgroundColor: Colors.keyOperator },
+  keyPrimary: { backgroundColor: Colors.action },
+  keyUtility: { backgroundColor: Colors.keyUtility },
 
   fractionUtilityRow: {
     flexBasis: 60,
@@ -607,32 +544,8 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
 
   },
 
-  keyText: {
-    color: Colors.text,
-    fontSize: FontSize.title,
-    fontWeight: "500",
-  },
-
-  keyTextOperator: {
-    color: Colors.primary,
-    fontSize: FontSize.heading,
-    fontWeight: "500",
-  },
-
-  keyTextPrimary: {
-    color: Colors.inverseText,
-    fontSize: FontSize.heading,
-    fontWeight: "500",
-  },
-
-  keyTextUnit: {
-    color: Colors.text,
-    fontSize: FontSize.subtitle,
-    fontWeight: "500",
-  },
-
-  keyTextDanger: {
-    color: Colors.text,
-    fontWeight: "500",
-  },
+  keyText: { color: Colors.text, fontSize: 26, fontWeight: "500" },
+  keyTextOperator: { color: Colors.primary, fontSize: 30 },
+  keyTextPrimary: { color: Colors.inverseText, fontSize: FontSize.screen, fontWeight: "600" },
+  keyTextUtility: { color: Colors.text, fontSize: FontSize.section, fontWeight: "600" },
 }));

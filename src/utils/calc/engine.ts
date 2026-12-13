@@ -175,14 +175,19 @@ export function getExpressionString(state: CalcState): string {
   return parts.join(" ");
 }
 
-function commitBufferDefault(state: CalcState): CalcState {
+function commitBufferDefault(state: CalcState, nextOp?: Op): CalcState {
   const n = parseBufferNumber(state.buffer);
 
   if (n === null) return state;
 
   const display = state.buffer.trim();
 
-  if (state.mode === "number") {
+  const trailing = state.tokens.at(-1);
+  // A scalar may be on either side of a measurement, even after a previous
+  // measurement switched the keypad into inches (e.g. 2ft + 3 × 2in).
+  const scaling = (trailing?.kind === "op" && (trailing.op === "*" || trailing.op === "/"))
+    || nextOp === "*" || nextOp === "/";
+  if (state.mode === "number" || (scaling && trailing?.kind !== "measure")) {
     return {
       ...state,
       tokens: [
@@ -197,45 +202,7 @@ function commitBufferDefault(state: CalcState): CalcState {
     };
   }
 
-  const last = state.tokens[state.tokens.length - 1];
-
-  if (last && last.kind === "measure") {
-    const mergedInches = last.inches + n;
-    const lastDisplay =
-      last.display ?? `${formatNumberForToken(last.inches)}in`;
-
-    const mergedDisplay = lastDisplay.endsWith("ft")
-      ? `${lastDisplay} ${display}in`
-      : `${lastDisplay} + ${display}in`;
-
-    const nextTokens: Token[] = [
-      ...state.tokens.slice(0, -1),
-      {
-        kind: "measure",
-        inches: mergedInches,
-        display: mergedDisplay,
-      },
-    ];
-
-    return {
-      ...state,
-      tokens: nextTokens,
-      buffer: "",
-    };
-  }
-
-  return {
-    ...state,
-    tokens: [
-      ...state.tokens,
-      {
-        kind: "measure",
-        inches: n,
-        display: `${display}in`,
-      },
-    ],
-    buffer: "",
-  };
+  return commitBufferAsUnit(state, "in");
 }
 
 function commitBufferAsUnit(state: CalcState, unit: "ft" | "in"): CalcState {
@@ -245,49 +212,25 @@ function commitBufferAsUnit(state: CalcState, unit: "ft" | "in"): CalcState {
 
   const display = state.buffer.trim();
   const nextMode: CalcMode = "measure";
+  const last = state.tokens.at(-1);
 
-  if (unit === "ft") {
-    const inches = ftToIn(n);
-
+  // Only feet followed by inches forms a single literal. Folding adjacent
+  // inches into a hidden sum changes subtraction and multiplication on edit.
+  if (last?.kind === "measure") {
+    if (unit !== "in" || !last.display?.endsWith("ft")) {
+      return { ...state, error: "Add an operator between values" };
+    }
     return {
       ...state,
       mode: nextMode,
       tokens: [
-        ...state.tokens,
+        ...state.tokens.slice(0, -1),
         {
           kind: "measure",
-          inches,
-          display: `${display}ft`,
+          inches: last.inches < 0 ? last.inches - n : last.inches + n,
+          display: `${last.display} ${display}in`,
         },
       ],
-      buffer: "",
-    };
-  }
-
-  const last = state.tokens[state.tokens.length - 1];
-
-  if (last && last.kind === "measure") {
-    const mergedInches = last.inches + n;
-    const lastDisplay =
-      last.display ?? `${formatNumberForToken(last.inches)}in`;
-
-    const mergedDisplay = lastDisplay.endsWith("ft")
-      ? `${lastDisplay} ${display}in`
-      : `${lastDisplay} + ${display}in`;
-
-    const nextTokens: Token[] = [
-      ...state.tokens.slice(0, -1),
-      {
-        kind: "measure",
-        inches: mergedInches,
-        display: mergedDisplay,
-      },
-    ];
-
-    return {
-      ...state,
-      mode: nextMode,
-      tokens: nextTokens,
       buffer: "",
     };
   }
@@ -299,8 +242,8 @@ function commitBufferAsUnit(state: CalcState, unit: "ft" | "in"): CalcState {
       ...state.tokens,
       {
         kind: "measure",
-        inches: n,
-        display: `${display}in`,
+        inches: unit === "ft" ? ftToIn(n) : n,
+        display: `${display}${unit}`,
       },
     ],
     buffer: "",
@@ -315,21 +258,6 @@ export function evaluateTokens(tokens: Token[]): {
     return {
       result: null,
       error: null,
-    };
-  }
-
-  const hasExplicitMeasure = tokens.some((t) => t.kind === "measure");
-  const explicitMeasureCount = tokens.filter(
-    (t) => t.kind === "measure",
-  ).length;
-  const hasScalingOperator = tokens.some(
-    (t) => t.kind === "op" && (t.op === "*" || t.op === "/"),
-  );
-
-  if (hasScalingOperator && explicitMeasureCount > 1) {
-    return {
-      result: null,
-      error: "Multiply or divide a measurement by a plain number",
     };
   }
 
@@ -348,9 +276,7 @@ export function evaluateTokens(tokens: Token[]): {
   // 5 11/16 - 4 1/8 =
   // should return:
   // 1 9/16"
-  const isMeasureExpr = hasExplicitMeasure || hasFractionInput;
-
-  const values: number[] = [];
+  const values: { value: number; measure: boolean }[] = [];
   const ops: Op[] = [];
 
   function precedence(op: Op): number {
@@ -366,14 +292,13 @@ export function evaluateTokens(tokens: Token[]): {
       throw new Error("Invalid expression");
     }
 
-    if (op === "+") values.push(a + b);
-    if (op === "-") values.push(a - b);
-    if (op === "*") values.push(a * b);
-
-    if (op === "/") {
-      if (b === 0) throw new Error("Divide by zero");
-      values.push(a / b);
+    if ((op === "*" && a.measure && b.measure) || (op === "/" && b.measure)) {
+      throw new Error("Multiply or divide a measurement by a plain number");
     }
+    if (op === "/" && b.value === 0) throw new Error("Divide by zero");
+    const value = op === "+" ? a.value + b.value : op === "-" ? a.value - b.value
+      : op === "*" ? a.value * b.value : a.value / b.value;
+    values.push({ value, measure: a.measure || b.measure });
   }
 
   try {
@@ -400,11 +325,11 @@ export function evaluateTokens(tokens: Token[]): {
         }
 
         if (t.kind === "measure") {
-          values.push(t.inches);
+          values.push({ value: t.inches, measure: true });
         } else {
           // If this is measurement-style math, bare numbers/fractions
           // are treated as inches.
-          values.push(t.value);
+          values.push({ value: t.value, measure: false });
         }
 
         expectsValue = false;
@@ -421,18 +346,18 @@ export function evaluateTokens(tokens: Token[]): {
 
     const out = values.pop();
 
-    if (out === undefined || values.length > 0 || !Number.isFinite(out)) {
+    if (out === undefined || values.length > 0 || !Number.isFinite(out.value)) {
       return {
         result: null,
         error: "Invalid result",
       };
     }
 
-    if (isMeasureExpr) {
+    if (out.measure || hasFractionInput) {
       return {
         result: {
           kind: "measure",
-          inches: out,
+          inches: out.value,
         },
         error: null,
       };
@@ -441,7 +366,7 @@ export function evaluateTokens(tokens: Token[]): {
     return {
       result: {
         kind: "number",
-        value: out,
+        value: out.value,
       },
       error: null,
     };
@@ -494,9 +419,12 @@ export function pressKey(prev: CalcState, key: CalcKey): CalcState {
 
   if (key === "⌫") {
     if (state.buffer.length > 0) {
+      // Once the denominator and slash are gone, the final numerator digit
+      // owns the mixed-number separator. Remove both so decimal entry can resume.
+      const removeCount = /^\d+ \d$/.test(state.buffer) ? 2 : 1;
       return {
         ...state,
-        buffer: state.buffer.slice(0, -1),
+        buffer: state.buffer.slice(0, -removeCount),
       };
     }
 
@@ -568,9 +496,14 @@ export function pressKey(prev: CalcState, key: CalcKey): CalcState {
 
   const op = opFromKey(key);
 
+  if ((op || key === "=") && state.buffer.trim() && parseBufferNumber(state.buffer) === null) {
+    return { ...state, error: "Check the number before calculating" };
+  }
+
   if (op) {
     state = ensureStartFromLastResult(state);
-    state = commitBufferDefault(state);
+    state = commitBufferDefault(state, op);
+    if (state.error) return state;
 
     if (state.tokens.length === 0) {
       return {
@@ -594,6 +527,7 @@ export function pressKey(prev: CalcState, key: CalcKey): CalcState {
   if (key === "=") {
     state = ensureStartFromLastResult(state);
     state = commitBufferDefault(state);
+    if (state.error) return state;
 
     if (state.tokens.length === 0) {
       return state;

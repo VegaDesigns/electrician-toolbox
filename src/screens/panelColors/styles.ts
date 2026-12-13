@@ -1,23 +1,26 @@
-import { Space, Layout , FontSize, Radius, Fonts } from "../../theme/tokens";
+import { Space, Layout, FontSize, Radius, Fonts } from "../../theme/tokens";
 import { defineStyles } from "../../theme";
 import { StyleSheet } from "react-native";
 
+export const NEARBY_GAP = Space.xs;
+
 export const useStyles = defineStyles(({ colors: Colors }) => ({
   contentStack: { gap: Space.xs },
-  swipeHint: { color: Colors.textMuted, fontSize: FontSize.caption },
-  placeholderTile: { flex: 1, justifyContent: "center", opacity: 0.45 },
-  placeholderNumber: { color: Colors.textMuted, fontSize: FontSize.subtitle },
-  placeholderDot: { backgroundColor: Colors.borderStrong, width: 8, height: 8, borderRadius: 4, marginTop: 5 },
+  spaciousStack: { gap: Space.sm },
   editorFields: { gap: Space.md },
-  resultBody: { flex: 1, alignItems: "center", justifyContent: "center", width: "100%", paddingBottom: 26 },
-  resultActions: { position: "absolute", bottom: 0, left: 8, right: 8, height: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  resultAction: { minWidth: 60, minHeight: 44, justifyContent: "center", alignItems: "center", paddingHorizontal: 10 },
-  resultActionText: { color: Colors.textMuted, fontSize: FontSize.caption, fontWeight: "500" },
-  copyAction: { minHeight: 44, minWidth: 64, justifyContent: "center", alignItems: "center", borderRadius: Radius.control, paddingHorizontal: Space.sm },
-  copyActionText: { color: Colors.textMuted, fontSize: FontSize.caption, fontWeight: "500" },
-  actionDisabled: { opacity: 0.35 },
-  expectedLabel: { color: Colors.textMuted, fontSize: FontSize.caption, letterSpacing: 1, marginTop: 5 },
-  paletteContext: { color: Colors.textMuted, fontSize: FontSize.caption, marginTop: Space.xxs, marginBottom: 6 },
+  resultAction: { minWidth: 60, minHeight: Layout.touchTarget, justifyContent: "center", alignItems: "center", paddingHorizontal: 10 },
+  copyAction: {
+    minHeight: Layout.touchTarget,
+    minWidth: Layout.touchTarget,
+    maxWidth: "33%",
+    gap: Space.xxs,
+    justifyContent: "center",
+    alignItems: "center",
+    borderRadius: Radius.control,
+  },
+  copyCaption: { flexDirection: "row", alignItems: "center", gap: Space.xxs },
+  copyActionText: { color: Colors.primary, fontSize: FontSize.caption, fontWeight: "600", flexShrink: 1 },
+  paletteContext: { flex: 1, color: Colors.textMuted, fontSize: FontSize.label, lineHeight: 18 },
   storageNotice: { flexDirection: "row", alignItems: "center", backgroundColor: Colors.surface2, borderRadius: Radius.control, padding: 10, gap: 6 },
   storageText: { flex: 1, color: Colors.textMuted, fontSize: FontSize.caption, lineHeight: 19 },
   storageError: { color: Colors.error },
@@ -31,25 +34,6 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
     flex: 1,
   },
 
-  header: {
-    alignItems: "center",
-    alignSelf: "center",
-    borderBottomColor: Colors.border,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    flexDirection: "row",
-    gap: Space.sm,
-    maxWidth: Layout.contentWidth,
-    minHeight: 58,
-    paddingHorizontal: Space.md,
-    paddingVertical: Space.xs,
-    width: "100%",
-  },
-
-  headerCopy: {
-    alignItems: "flex-start",
-    flex: 1,
-  },
-
   headerEyebrow: {
     color: Colors.textSubtle,
     fontSize: FontSize.caption,
@@ -57,468 +41,174 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
     letterSpacing: 1,
   },
 
-  headerTitle: { fontFamily: Fonts.heading,
-    color: Colors.text,
-    fontSize: FontSize.section,
-    fontWeight: "500",
-    marginTop: 1,
-  },
-
   container: {
     alignSelf: "center",
-    gap: 10,
+    gap: Space.xs,
     maxWidth: Layout.contentWidth,
     paddingBottom: Space.xs,
-    paddingHorizontal: Space.sm,
-    paddingTop: 6,
+    paddingHorizontal: Space.md,
+    paddingTop: Space.xs,
     width: "100%",
-  },
-
-  panelChoiceRow: {
-    flexDirection: "row",
-    gap: Space.xs,
   },
 
   paletteButton: {
     alignItems: "center",
-    backgroundColor: Colors.surface2,
+    backgroundColor: Colors.surface,
     borderColor: Colors.border,
     borderRadius: Radius.card,
     borderWidth: 1,
-    flex: 1,
     flexDirection: "row",
-    minHeight: 58,
+    minHeight: 52,
     paddingHorizontal: Space.sm,
-
-  },
-
-  activePaletteRow: {
-    alignItems: "center",
-    flexDirection: "row",
+    paddingVertical: Space.xs,
     gap: Space.xs,
-    marginTop: Space.xxs,
   },
-
   activePaletteName: {
     color: Colors.text,
-    flex: 1,
-    fontSize: FontSize.caption,
-    fontWeight: "500",
+    fontFamily: Fonts.heading,
+    fontSize: FontSize.body,
+    fontWeight: "600",
+    letterSpacing: -0.3,
+    maxWidth: "48%",
+    fontVariant: ["tabular-nums"],
   },
-
   paletteSwatches: {
     flexDirection: "row",
-    paddingLeft: Space.xxs,
+    alignItems: "center",
+    paddingLeft: 6,
   },
-
   paletteSwatch: {
-    borderColor: Colors.border,
-    borderRadius: Radius.control,
-    borderWidth: 1,
-    height: 25,
-    marginLeft: -4,
-    width: 19,
-  },
-
-  advancedButton: {
-    alignItems: "center",
-    backgroundColor: Colors.surface3,
     borderColor: Colors.borderStrong,
-    borderRadius: Radius.card,
+    borderRadius: Radius.round,
     borderWidth: 1,
-    justifyContent: "center",
-    minHeight: 58,
-    paddingHorizontal: 11,
-
+    height: 17,
+    marginLeft: -6,
+    width: 17,
   },
-
-  advancedIcon: {
-    color: Colors.textMuted,
-    fontSize: FontSize.body,
-    fontWeight: "500",
-  },
-
-  advancedButtonText: {
-    color: Colors.textMuted,
-    fontSize: FontSize.caption,
-    fontWeight: "500",
-    marginTop: 2,
-  },
-
-  selectorRow: {
-    flexDirection: "row",
-    gap: Space.xs,
-  },
-
-  selectorButton: {
-    alignItems: "center",
-    backgroundColor: Colors.surface2,
-    borderColor: Colors.border,
-    borderRadius: Radius.card,
-    borderWidth: 1,
-    flex: 1,
-    flexDirection: "row",
-    minHeight: 51,
-    paddingHorizontal: Space.sm,
-
-  },
-
-  selectorCopy: {
-    flex: 1,
-    minWidth: 0,
-  },
-
-  selectorLabel: {
-    color: Colors.textSubtle,
-    fontSize: FontSize.caption,
-    fontWeight: "500",
-    letterSpacing: 0.8,
-  },
-
-  selectorValue: {
-    color: Colors.text,
-    fontSize: FontSize.label,
-    fontWeight: "500",
-    marginTop: 2,
-  },
-
-  selectorChevron: {
-    color: Colors.primary,
-    fontSize: FontSize.section,
-    fontWeight: "500",
-    marginLeft: 5,
-    marginTop: -5,
-  },
-
   resultCard: {
     alignItems: "center",
-    backgroundColor: Colors.surface,
-    borderColor: Colors.borderStrong,
-    borderRadius: Radius.pill,
-    borderWidth: 1,
-    justifyContent: "center",
-    height: 148,
-    overflow: "hidden",
-    paddingHorizontal: 17,
-    paddingVertical: 10,
-
-  },
-
-  circuitLine: {
-    alignItems: "baseline",
+    gap: Space.md,
     flexDirection: "row",
-    gap: Space.xs,
-    justifyContent: "center",
   },
-
+  narrowResult: { gap: Space.xs },
+  narrowResultText: { fontSize: FontSize.body },
+  circuitLine: {
+    alignItems: "flex-start",
+    justifyContent: "center",
+    width: "33%",
+  },
   circuitLabel: {
     color: Colors.textMuted,
-    fontSize: FontSize.caption,
-    fontWeight: "500",
-    letterSpacing: 1.2,
-  },
-
-  circuitNumber: {
-    color: Colors.text,
-    fontSize: FontSize.heading,
-    fontWeight: "600",
-    letterSpacing: -0.5,
-  },
-
-  phaseLabel: {
-    color: Colors.textMuted,
     fontSize: FontSize.label,
-    fontWeight: "600",
-    letterSpacing: 0.3,
-    marginTop: 5,
+    textTransform: "capitalize",
   },
-
-  colorHero: {
-    alignItems: "center",
-    borderRadius: Radius.card,
-    borderWidth: 1,
-    justifyContent: "center",
-    marginTop: 7,
-    minHeight: 40,
-    paddingHorizontal: 23,
-    width: "100%",
-
-  },
-
-  colorHeroText: {
-    fontSize: FontSize.heading,
-    fontWeight: "500",
-    letterSpacing: 1.5,
-  },
-
-  resultMeta: {
-    color: Colors.textMuted,
-    fontSize: FontSize.caption,
-    fontWeight: "500",
-    marginTop: Space.xs,
-  },
-
-  copyHint: {
-    color: Colors.primary,
-    fontSize: FontSize.caption,
-    fontWeight: "500",
-    letterSpacing: 0.9,
-    marginTop: 6,
-  },
-
-  emptyResult: {
-    alignItems: "center",
-    marginTop: 13,
-  },
-
-  emptySwatch: {
-    backgroundColor: Colors.surface3,
-    borderColor: Colors.borderStrong,
-    borderRadius: Radius.pill,
-    borderWidth: 1,
-    height: 49,
-    width: 49,
-  },
-
-  emptyTitle: {
+  circuitNumber: {
+    fontFamily: Fonts.heading,
     color: Colors.text,
+    fontSize: FontSize.hero,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+    letterSpacing: -1.8,
+    maxWidth: "100%",
+  },
+  compactNumber: { fontSize: 44 },
+  longNumber: { fontSize: FontSize.heading, letterSpacing: -0.7 },
+  emptyNumber: { color: Colors.textMuted },
+  resultBody: {
+    flex: 1, minWidth: 0, gap: Space.xxs, justifyContent: "center",
+    borderLeftWidth: 1, borderLeftColor: Colors.border,
+    paddingLeft: Space.sm, minHeight: 52,
+  },
+  colorHeroText: {
+    color: Colors.text,
+    fontFamily: Fonts.heading,
     fontSize: FontSize.section,
-    fontWeight: "500",
-    marginTop: Space.xs,
+    fontWeight: "700",
+    letterSpacing: -0.5,
+    maxWidth: "100%",
   },
-
+  phaseLabel: { color: Colors.textMuted, fontSize: 15, fontWeight: "500" },
   emptyDescription: {
-    color: Colors.textMuted,
-    fontSize: FontSize.caption,
-    marginTop: 3,
+    color: Colors.textMuted, flex: 1, fontSize: FontSize.body, lineHeight: 22,
+    borderLeftWidth: 1, borderLeftColor: Colors.border, paddingLeft: Space.sm, paddingVertical: Space.xs,
   },
 
-  nearbySection: {
-    backgroundColor: Colors.surface2,
-    borderColor: Colors.border,
-    borderRadius: Radius.card,
-    borderWidth: 1,
-    height: 106,
-    padding: Space.xs,
-
-  },
-
+  nearbySection: { gap: Space.xxs },
   nearbyHeader: {
     alignItems: "center",
     flexDirection: "row",
+    gap: Space.sm,
     justifyContent: "space-between",
-    marginBottom: 3,
-    height: 20,
+    minHeight: 22,
   },
-
   sectionLabel: {
-    color: Colors.textSubtle,
-    fontSize: FontSize.caption,
+    color: Colors.textMuted,
+    fontSize: FontSize.label,
     fontWeight: "500",
-    letterSpacing: 0.9,
+    textTransform: "capitalize",
   },
-
-  returnButton: {
-    minHeight: 44,
-    justifyContent: "center",
-    backgroundColor: Colors.primarySoft,
-    borderColor: Colors.primaryMuted,
-    borderRadius: Radius.control,
-    borderWidth: 1,
-    paddingHorizontal: Space.xs,
-    paddingVertical: Space.xxs,
-  },
-
-  returnButtonText: {
-    color: Colors.primary,
-    fontSize: FontSize.caption,
-    fontWeight: "500",
-    letterSpacing: 0.5,
-  },
-
-  nearbyViewport: {
-    overflow: "hidden",
-    width: "100%",
-  },
-
-  nearbyRow: {
-    flexDirection: "row",
-    gap: 5,
-    paddingRight: 1,
-  },
-
+  swipeHint: { color: Colors.textMuted, fontSize: FontSize.caption, flexShrink: 1 },
+  anchorAction: { flexDirection: "row", alignItems: "center", gap: Space.xxs, flexShrink: 1, minHeight: Layout.touchTarget },
+  anchorText: { color: Colors.primary, fontSize: FontSize.label, fontWeight: "600" },
+  nearbyViewport: { overflow: "hidden", width: "100%" },
+  nearbyRow: { flexDirection: "row", gap: NEARBY_GAP },
   nearbyItem: {
     alignItems: "center",
-    backgroundColor: Colors.key,
+    justifyContent: "center",
+    backgroundColor: Colors.surface,
     borderColor: Colors.border,
     borderRadius: Radius.control,
     borderWidth: 1,
     flexShrink: 0,
-    minHeight: 65,
+    gap: 3,
+    minHeight: 58,
     paddingHorizontal: 2,
-    paddingVertical: 6,
+    paddingVertical: Space.xxs,
   },
+  nearbyItemSelected: { backgroundColor: Colors.primarySoft, borderColor: Colors.primary },
+  nearbyIdentity: { flexDirection: "row", alignItems: "center", gap: 4, maxWidth: "100%" },
+  nearbyCircuit: { color: Colors.text, fontSize: FontSize.body, fontVariant: ["tabular-nums"], fontWeight: "700", flexShrink: 1 },
+  nearbyCircuitSelected: { color: Colors.primary },
+  nearbyDot: { borderColor: Colors.borderStrong, borderRadius: 6, borderWidth: 1, height: 11, width: 11 },
+  nearbyColor: { color: Colors.textMuted, fontSize: FontSize.caption, fontWeight: "500", maxWidth: "100%" },
+  patternItem: { flex: 1 },
+  patternPhase: { color: Colors.text, fontSize: FontSize.label, flexShrink: 1 },
+  patternColor: { color: Colors.text, fontSize: 15, fontWeight: "600" },
 
-  nearbyItemSelected: {
-    backgroundColor: Colors.primarySoft,
-    borderColor: Colors.primary,
-  },
-
-  nearbyCircuit: {
-    color: Colors.text,
-    fontSize: FontSize.label,
-    fontWeight: "500",
-  },
-
-  nearbyCircuitSelected: {
-    color: Colors.primary,
-  },
-
-  nearbyDot: {
-    borderColor: Colors.border,
-    borderRadius: 5,
-    borderWidth: 1,
-    height: 9,
-    marginTop: 3,
-    width: 9,
-  },
-
-  nearbyColor: {
-    color: Colors.textMuted,
-    fontSize: FontSize.caption,
-    fontWeight: "500",
-    marginTop: 3,
-    maxWidth: "100%",
-  },
-
-  nearbyPhase: {
-    color: Colors.textSubtle,
-    fontSize: FontSize.caption,
-    fontWeight: "500",
-    marginTop: 1,
-  },
-
-  nearbyPlaceholder: {
-    color: Colors.textMuted,
-    fontSize: FontSize.caption,
-    marginTop: 21,
-    textAlign: "center",
-  },
-
-  keypad: {
-    gap: 6,
-  },
-
-  keypadStatusRow: {
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 17,
-  },
-
-  keypadStatus: {
-    color: Colors.textMuted,
-    fontSize: FontSize.caption,
-    fontWeight: "600",
-  },
-
-  keypadStatusActive: {
-    color: Colors.primary,
-  },
-
-  keypadRow: {
-    flexDirection: "row",
-    gap: 7,
-  },
-
+  keypad: { gap: Space.xs },
+  keypadRow: { flexDirection: "row", gap: Space.xs },
   key: {
     alignItems: "center",
     backgroundColor: Colors.key,
     borderColor: Colors.border,
-    borderRadius: Radius.control,
+    borderRadius: Radius.card,
     borderWidth: 1,
     flex: 1,
     justifyContent: "center",
-    minHeight: 47,
-
   },
-
-  keyClear: {
-    backgroundColor: Colors.keyUtility,
-    borderColor: Colors.border,
-  },
-
-  keyUtility: {
-    backgroundColor: Colors.surface3,
-  },
-
-  keyText: {
-    color: Colors.text,
-    fontSize: FontSize.section,
-    fontWeight: "500",
-  },
-
-  keyClearText: {
-    color: Colors.text,
-    fontSize: FontSize.caption,
-    letterSpacing: 0.2,
-  },
-
-  keyUtilityText: {
-    color: Colors.textMuted,
-  },
-
+  keyClear: { backgroundColor: Colors.keyUtility },
+  keyUtility: { backgroundColor: Colors.keyUtility },
+  keyText: { color: Colors.text, fontSize: FontSize.heading, fontVariant: ["tabular-nums"], fontWeight: "600" },
+  keyClearText: { color: Colors.primary, fontSize: FontSize.body },
+  keyUtilityText: { color: Colors.primary, fontSize: FontSize.section },
   keyEnter: {
     alignItems: "center",
     backgroundColor: Colors.action,
-    borderColor: Colors.primary,
-    borderRadius: Radius.control,
-    borderWidth: 1,
-    flexDirection: "row",
-    gap: Space.xs,
+    borderRadius: Radius.card,
     justifyContent: "center",
-    minHeight: 46,
     paddingHorizontal: Space.md,
-
   },
-
-  keyEnterText: {
-    color: Colors.inverseText,
-    fontSize: FontSize.body,
-    fontWeight: "500",
-    letterSpacing: 0.3,
-  },
-
-  keyEnterHint: {
-    color: Colors.inverseText,
-    fontSize: FontSize.caption,
-    fontWeight: "500",
-    opacity: 0.8,
-  },
-
-  keyDisabled: {
-    opacity: 0.38,
-  },
-
-  keyPressed: {
-    backgroundColor: Colors.surface3,
-    opacity: 0.78,
-    transform: [{ scale: 0.985 }],
-
-  },
-
+  keyEnterText: { color: Colors.inverseText, fontSize: FontSize.subtitle, fontWeight: "600" },
+  keyDisabled: { backgroundColor: Colors.keyUtility },
+  keyDisabledText: { color: Colors.textMuted },
+  keyPressed: { opacity: 0.8 },
   notice: {
     color: Colors.textMuted,
     fontSize: FontSize.caption,
-    lineHeight: 13,
-    paddingHorizontal: Space.xxs,
+    lineHeight: 16,
     textAlign: "center",
   },
-
-  pressed: {
-    opacity: 0.78,
-    transform: [{ scale: 0.985 }],
-
-  },
+  pressed: { opacity: 0.8 },
 
   modalBackdrop: {
     backgroundColor: Colors.overlay,
@@ -576,7 +266,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
     borderColor: Colors.border,
     borderRadius: Radius.card,
     borderWidth: 1,
-    height: 44,
+    height: 48,
     justifyContent: "center",
     minWidth: 60,
     paddingHorizontal: 10,
@@ -630,7 +320,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
     justifyContent: "space-between",
   },
 
-  manageLink: {
+  manageLink: { minHeight: 48,
     paddingHorizontal: 5,
     paddingVertical: 7,
   },
@@ -721,6 +411,12 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
     backgroundColor: Colors.primarySoft,
     borderColor: Colors.primaryMuted,
   },
+  proChoiceLocked: { backgroundColor: Colors.surface2, borderColor: Colors.borderStrong },
+  proChoiceAvailable: { backgroundColor: Colors.surface },
+  proChoiceTitleRow: { flexDirection: "row", alignItems: "center", gap: Space.xs },
+  proChoiceTitle: { flex: 1, minWidth: 0 },
+  proActionRow: { width: "100%", flexDirection: "row", alignItems: "center", gap: Space.xs, paddingHorizontal: Space.sm, paddingVertical: Space.xs },
+  proActionText: { color: Colors.text },
 
   optionSwatches: {
     flexDirection: "row",
@@ -797,7 +493,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
     borderWidth: 1,
     justifyContent: "center",
     marginTop: Space.xs,
-    minHeight: 46,
+    minHeight: 48,
   },
 
   managePresetButtonText: {
@@ -823,7 +519,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
     width: "100%",
   },
 
-  cancelButton: {
+  cancelButton: { minHeight: 48,
     backgroundColor: Colors.surface2,
     borderColor: Colors.border,
     borderRadius: Radius.control,
@@ -897,7 +593,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
     borderRadius: Radius.control,
     borderWidth: 1,
     justifyContent: "center",
-    minHeight: 25,
+    minHeight: 48,
     paddingHorizontal: 9,
   },
 
@@ -981,7 +677,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
     borderWidth: 1,
     flexDirection: "row",
     gap: 7,
-    minHeight: 43,
+    minHeight: 48,
     paddingHorizontal: Space.sm,
   },
 
@@ -1041,7 +737,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
     borderWidth: 1,
     flexDirection: "row",
     gap: 6,
-    minHeight: 39,
+    minHeight: 48,
     paddingHorizontal: 9,
   },
 
@@ -1213,7 +909,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
     borderWidth: 1,
     flex: 1,
     justifyContent: "center",
-    minHeight: 42,
+    minHeight: 48,
   },
 
   editPresetButtonText: {
@@ -1230,7 +926,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
     borderWidth: 1,
     flex: 1,
     justifyContent: "center",
-    minHeight: 42,
+    minHeight: 48,
   },
 
   deletePresetButtonText: {
@@ -1293,7 +989,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
     borderWidth: 1,
     flex: 1,
     justifyContent: "center",
-    minHeight: 46,
+    minHeight: 48,
   },
 
   confirmCancelText: {
@@ -1310,7 +1006,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
     borderWidth: 1,
     flex: 1,
     justifyContent: "center",
-    minHeight: 46,
+    minHeight: 48,
   },
 
   confirmDeleteText: {

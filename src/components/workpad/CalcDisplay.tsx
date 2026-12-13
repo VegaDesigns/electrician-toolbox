@@ -1,8 +1,13 @@
+import { AppIcon } from "../AppIcon";
+import type { Precision } from "../../utils/calc/measure";
+import { useMeasurementI18n } from "../../screens/bending/measurementI18n";
 import { FeedbackPressable as Pressable } from "../FeedbackPressable";
-import { Space , Radius, FontSize, Fonts } from "../../theme/tokens";
-import { defineStyles } from "../../theme";
-import React, { useEffect, useRef, useState } from "react";
-import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Space, Radius, FontSize, Fonts } from "../../theme/tokens";
+import { defineStyles, useAppTheme } from "../../theme";
+import { displayScale } from "../../utils/calc/display";
+import type { EquationSelection } from "../../utils/calc/equationEdit";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { LayoutChangeEvent, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 export type ResultFormatKey =
@@ -18,7 +23,11 @@ export type ResultOption = {
   value: string;
 };
 
+const ENTRY_SIZE = 62;
+const COMPACT_ENTRY_SIZE = 46;
+
 type Props = {
+  precision: Precision;
   compact: boolean;
   copyLabel: string;
   error: string | null;
@@ -26,15 +35,23 @@ type Props = {
   hasResult: boolean;
   interpretation: string;
   onCopy: () => void;
-  onOpenSmartInput: () => void;
-  onToggleUnit: () => void;
+  inputRef: React.RefObject<TextInput | null>;
+  selection?: EquationSelection;
+  onBeginEdit: () => void;
+  onSelectionChange: (selection: EquationSelection) => void;
+  onChangeText: (text: string) => void;
+  onSubmitEdit: () => void;
+  displayHeight: number;
+  onOpenSettings: () => void;
+  onSelectUnit: (key: "ft-in" | "rounded-in") => void;
   primary: string;
   roundingNotice: string;
   showUnitToggle: boolean;
-  unitToggleLabel: "ft/in" | "in";
+  selectedUnit: "ft-in" | "rounded-in";
 };
 
 export default function CalcDisplay({
+  precision,
   compact,
   copyLabel,
   error,
@@ -42,140 +59,244 @@ export default function CalcDisplay({
   hasResult,
   interpretation,
   onCopy,
-  onOpenSmartInput,
-  onToggleUnit,
+  inputRef,
+  selection,
+  onBeginEdit,
+  onSelectionChange,
+  onChangeText,
+  onSubmitEdit,
+  displayHeight,
+  onOpenSettings,
+  onSelectUnit,
   primary,
   roundingNotice,
   showUnitToggle,
-  unitToggleLabel,
+  selectedUnit,
 }: Props) {
+  const { t } = useMeasurementI18n();
   const styles = useStyles();
+  const { theme: { colors } } = useAppTheme();
 
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const equationRef = useRef<ScrollView>(null);
+  const [equationFocused, setEquationFocused] = useState(false);
+  const equationMirrorRef = useRef<ScrollView>(null);
   const entryRef = useRef<ScrollView>(null);
-  useEffect(() => {
-    equationRef.current?.scrollToEnd({ animated: false });
-    entryRef.current?.scrollToEnd({ animated: false });
-  }, [expression]);
+  const entryWidth = useRef(0);
+  const naturalWidth = useRef(0);
+  const [fittedScale, setFittedScale] = useState(1);
+  const followFrame = useRef<number | null>(null);
+  const followLatest = useCallback(() => {
+    // Content/layout and input events can arrive in the same frame. Follow once,
+    // immediately, rather than continually restarting a native scroll animation.
+    if (followFrame.current !== null) return;
+    followFrame.current = requestAnimationFrame(() => {
+      followFrame.current = null;
+      entryRef.current?.scrollToEnd({ animated: false });
+      equationMirrorRef.current?.scrollToEnd({ animated: false });
+      // Browsers do not follow selection updates on an unfocused input. Keep
+      // normal keypad entry at the trailing digit without stealing edit focus.
+      if (Platform.OS === "web" && inputRef.current && !inputRef.current.isFocused()) {
+        const field = inputRef.current as unknown as { scrollLeft: number; scrollWidth: number };
+        field.scrollLeft = field.scrollWidth;
+      }
+    });
+  }, [inputRef]);
+  useEffect(followLatest, [expression, primary, hasResult, compact, equationFocused, followLatest]);
+  useEffect(() => () => {
+    if (followFrame.current !== null) cancelAnimationFrame(followFrame.current);
+  }, []);
+  const { fontScale } = useWindowDimensions();
+  const baseSize = compact ? COMPACT_ENTRY_SIZE : ENTRY_SIZE;
+  const readoutHeight = (compact ? 58 : 76) * Math.max(1, fontScale);
+  const equationHeight = hasResult ? Math.max(48, 28 * fontScale) : readoutHeight;
+  const minimumSize = compact ? FontSize.heading : FontSize.screen;
+  function fitMeasuredText() {
+    // Retain this size while the next character is being measured. Never reset
+    // to full size on a keystroke. At the size floor, React skips state updates.
+    setFittedScale(previous => displayScale(naturalWidth.current, entryWidth.current, baseSize, minimumSize, previous));
+  }
   const cleanExpression = expression.trim();
+  const feedback = error || roundingNotice || interpretation;
+  const accuracy = precision === "none" ? t("None") : "1/" + precision + "″";
+  const readWidth = (event: LayoutChangeEvent) => {
+    entryWidth.current = event.nativeEvent.layout.width;
+    fitMeasuredText();
+    followLatest();
+  };
 
+  // Display typographical primes without changing the editable or copied value.
   const mainDisplay = hasResult
-    ? primary
+    ? primary.replace(/'/g, "′").replace(/"/g, "″")
     : cleanExpression.length > 0
       ? cleanExpression
       : "0";
-
-  const topLine = hasResult
-    ? cleanExpression
-    : cleanExpression.length === 0
-      ? "Tap to type a measurement"
-      : "";
+  const scale = Math.max(minimumSize / baseSize, fittedScale);
+  const equationTextStyle = hasResult
+    ? styles.completedEquation
+    : [styles.liveEquation, { fontSize: baseSize * scale, letterSpacing: -1.5 * scale }];
 
   return (
-    <View style={[styles.display, compact && styles.displayCompact]}>
+    <View style={[styles.display, { minHeight: displayHeight }]}>
       <View style={styles.toolbar}>
-      {hasResult && showUnitToggle ? (
+        {showUnitToggle ? (
+          <View style={styles.unitGroup}>
+            {(["ft-in", "rounded-in"] as const).map(key => {
+              const selected = selectedUnit === key;
+              return (
+                <Pressable
+                  key={key}
+                  accessibilityRole="button"
+                  accessibilityLabel={t(key === "ft-in" ? "Show result in feet and inches" : "Show result in inches")}
+                  accessibilityState={{ selected }}
+                  aria-pressed={selected}
+                  onPress={() => onSelectUnit(key)}
+                  style={[styles.unitToggle, selected && styles.selectedUnit]}
+                >
+                  <Text style={[styles.unitToggleText, selected && styles.selectedUnitText]}>
+                    {key === "ft-in" ? "ft / in" : "in"}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : <View />}
         <Pressable
-          accessibilityLabel={`Show result in ${unitToggleLabel === "in" ? "inches" : "feet and inches"}`}
           accessibilityRole="button"
-          onPress={onToggleUnit}
-          style={({ pressed }) => [
-            styles.unitToggle,
-            pressed && styles.actionPressed,
-          ]}
+          accessibilityLabel={t("Open Workpad settings")}
+          accessibilityValue={{ text: t("Precision") + " " + accuracy }}
+          onPress={onOpenSettings}
+          style={styles.precision}
         >
-          <Text style={styles.unitToggleText}>{unitToggleLabel}</Text>
+          <Text style={styles.precisionValue}>{accuracy}</Text>
+          <AppIcon name="down" color={colors.primary} size={15} />
         </Pressable>
-      ) : <View />}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={cleanExpression ? "Edit current equation" : "Type a measurement"}
-        onPress={onOpenSmartInput}
-        style={({ pressed }) => [styles.editButton, pressed && styles.actionPressed]}
-      >
-        <Text style={styles.editText}>✎ {cleanExpression ? "Edit" : "Type"}</Text>
-      </Pressable>
       </View>
 
-      <View style={[styles.valueArea, compact && styles.valueAreaCompact]}>
-      <ScrollView horizontal ref={equationRef} style={[styles.equationScroll, compact && styles.equationScrollCompact]}
-        contentContainerStyle={styles.equationContent} showsHorizontalScrollIndicator={false}
-        onContentSizeChange={() => equationRef.current?.scrollToEnd({ animated: false })}>
-      <Pressable accessibilityLabel="Edit current equation" accessibilityRole="button" onPress={onOpenSmartInput}>
-        <Text
-          numberOfLines={1}
-          style={[styles.topLine, !hasResult && !cleanExpression && styles.topLineHint]}
-        >
-          {topLine}
-        </Text>
-      </Pressable>
-      </ScrollView>
-
-        {hasResult ? <FormattedMainValue value={mainDisplay} compact={compact} /> : (
-          <ScrollView horizontal ref={entryRef} style={[styles.entryScroll, compact && styles.entryScrollCompact]}
-            contentContainerStyle={styles.equationContent} showsHorizontalScrollIndicator={false}
-            onContentSizeChange={() => entryRef.current?.scrollToEnd({ animated: false })}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Edit current equation" onPress={onOpenSmartInput}>
-          <Text
-            numberOfLines={1}
-            style={[styles.mainValue, compact && styles.mainValueCompact]}
-          >
-            {mainDisplay}
-          </Text>
-          </Pressable>
-          </ScrollView>
+      <View style={styles.valueArea}>
+        <View style={styles.equationLine}>
+          <View onLayout={hasResult ? undefined : readWidth}
+            style={[styles.equationFrame, { height: equationHeight }]}>
+            {/* Keep the native field mounted so the original tap places the caret.
+                Ordinary keypad entry is painted from the same expression with Text:
+                native font/selection updates must not hide part of a mixed fraction. */}
+            <TextInput
+              ref={inputRef}
+              accessibilityLabel={t("Equation")}
+              accessibilityHint={t("Tap to place the cursor, then use the calculator keys. Press equals to calculate.")}
+              value={expression}
+              placeholder={hasResult ? "" : "0"}
+              placeholderTextColor={colors.text}
+              selectionColor={colors.primary}
+              selection={equationFocused ? selection : { start: expression.length, end: expression.length }}
+              showSoftInputOnFocus={false}
+              inputMode="none"
+              autoCorrect={false}
+              autoCapitalize="none"
+              spellCheck={false}
+              multiline={false}
+              returnKeyType="done"
+              onFocus={() => { onBeginEdit(); setEquationFocused(true); }}
+              onBlur={() => setEquationFocused(false)}
+              onSelectionChange={event => {
+                if (inputRef.current?.isFocused()) onSelectionChange(event.nativeEvent.selection);
+              }}
+              onChangeText={onChangeText}
+              onSubmitEditing={onSubmitEdit}
+              style={[styles.equationInput, equationTextStyle]}
+            />
+            {!equationFocused && <ScrollView
+              ref={equationMirrorRef}
+              horizontal
+              pointerEvents="none"
+              accessible={false}
+              accessibilityElementsHidden
+              aria-hidden
+              importantForAccessibility="no-hide-descendants"
+              style={styles.equationMirror}
+              contentContainerStyle={styles.equationContent}
+              showsHorizontalScrollIndicator={false}
+              onLayout={followLatest}
+              onContentSizeChange={followLatest}
+            >
+              <Text testID="workpad-equation-display" numberOfLines={1}
+                style={[styles.equationText, equationTextStyle]}>
+                {expression || (hasResult ? "" : "0")}
+              </Text>
+            </ScrollView>}
+          </View>
+          {hasResult && <Text aria-hidden style={styles.completedEquation}> =</Text>}
+        </View>
+        {hasResult && (
+          <View style={styles.resultRow}>
+            <Pressable
+              accessibilityLabel={t(copyLabel)}
+              accessibilityRole="button"
+              onPress={onCopy}
+              style={({ pressed }) => [styles.copyButton, pressed && styles.actionPressed]}
+            >
+              {copyLabel === "Copy answer" ? <AppIcon name="copy" size={24} color={colors.primary} />
+                : <Text accessibilityLiveRegion="polite" style={[styles.copyButtonText, copyLabel === "Copy failed" && styles.copyError]}>
+                    {t(copyLabel)}
+                  </Text>}
+            </Pressable>
+            <ScrollView horizontal ref={entryRef} style={[styles.entryScroll, { height: readoutHeight }]}
+              contentContainerStyle={styles.equationContent} showsHorizontalScrollIndicator={false}
+              onLayout={readWidth}
+              onContentSizeChange={followLatest}>
+              <FormattedMainValue value={mainDisplay} compact={compact} scale={scale} />
+            </ScrollView>
+          </View>
         )}
       </View>
+      {/* Measure the unscaled text offscreen. Horizontal content has no width cap;
+          unlike character-count guesses, this also measures units and fractions. */}
+      <ScrollView horizontal scrollEnabled={false} pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+        style={styles.measurement} showsHorizontalScrollIndicator={false}>
+        <FormattedMainValue value={mainDisplay} compact={compact} formatFraction={hasResult}
+          onLayout={event => { naturalWidth.current = event.nativeEvent.layout.width; fitMeasuredText(); }} />
+      </ScrollView>
 
-      <Pressable disabled={!error && !interpretation && !roundingNotice}
-        accessibilityRole="button" accessibilityLabel="Read calculation details"
+      {!!feedback && <Pressable
+        accessibilityRole="button" accessibilityLabel={t("Read calculation details")}
         onPress={() => setDetailsOpen(true)} style={styles.feedbackSlot}>
         {error ? (
           <Text accessibilityRole="alert" numberOfLines={1} style={styles.error}>
-            {error}
+            {t(error)}
           </Text>
         ) : roundingNotice ? (
-          <Text numberOfLines={1} style={styles.roundingNotice}>{roundingNotice}</Text>
+          <Text numberOfLines={1} style={styles.roundingNotice}>{t(roundingNotice)}</Text>
         ) : interpretation ? (
           <View style={styles.interpretationRow}>
-            <Text numberOfLines={1} style={styles.interpretationText}>
-              ✦ Interpreted as {interpretation}
+            <Text numberOfLines={1} style={styles.interpretationText}>{t(`✦ Interpreted as ${interpretation}`)}
             </Text>
           </View>
         ) : null}
-        {error || interpretation || roundingNotice ? <Text style={styles.detailsIcon}>ⓘ</Text> : null}
-      </Pressable>
+        <Text style={styles.detailsIcon}>ⓘ</Text>
+      </Pressable>}
 
-      <View style={styles.actionSlot}>
-        <View />
-
-        {hasResult ? (
-          <Pressable
-            accessibilityLabel={copyLabel}
-            accessibilityRole="button"
-            onPress={onCopy}
-            style={({ pressed }) => [styles.copyButton, pressed && styles.actionPressed]}
-          >
-            <Text style={styles.copyButtonText}>{copyLabel}</Text>
-          </Pressable>
-        ) : null}
-      </View>
       <Modal transparent visible={detailsOpen} animationType="fade" onRequestClose={() => setDetailsOpen(false)}>
         <SafeAreaProvider>
           <SafeAreaView edges={["top", "bottom"]} style={styles.detailSafe}>
-            <Pressable accessibilityLabel="Close calculation details" onPress={() => setDetailsOpen(false)} style={styles.detailScrim} feedback="none" />
+            <Pressable accessibilityLabel={t("Close calculation details")} onPress={() => setDetailsOpen(false)} style={styles.detailScrim} feedback="none" />
             <View style={styles.detailSheet}>
               <View style={styles.toolbar}>
-                <Text style={styles.detailTitle}>Calculation details</Text>
+                <Text style={styles.detailTitle}>{t("Calculation details")}</Text>
                 <Pressable accessibilityRole="button" onPress={() => setDetailsOpen(false)} style={styles.editButton}>
-                  <Text style={styles.editText}>Done</Text>
+                  <Text style={styles.editText}>{t("Done")}</Text>
                 </Pressable>
               </View>
               <ScrollView>
-                {error ? <Text style={styles.detailError}>{error}</Text> : null}
-                {roundingNotice ? <Text style={styles.detailBody}>{roundingNotice}</Text> : null}
-                {interpretation ? <Text style={styles.detailBody}>Interpreted as {interpretation}</Text> : null}
+                {cleanExpression ? <>
+                  <Text style={styles.detailLabel}>{t("EQUATION")}</Text>
+                  <Text selectable style={[styles.detailBody, styles.fullCalculation]}>{cleanExpression}</Text>
+                </> : null}
+                {hasResult ? <>
+                  <Text style={styles.detailLabel}>{t("ANSWER")}</Text>
+                  <Text selectable style={[styles.detailBody, styles.fullCalculation]}>{primary}</Text>
+                </> : null}
+                {error ? <Text style={styles.detailError}>{t(error)}</Text> : null}
+                {roundingNotice ? <Text style={styles.detailBody}>{t(roundingNotice)}</Text> : null}
+                {interpretation ? <Text style={styles.detailBody}>{t(`Interpreted as ${interpretation}`)}</Text> : null}
               </ScrollView>
             </View>
           </SafeAreaView>
@@ -185,18 +306,20 @@ export default function CalcDisplay({
   );
 }
 
-function FormattedMainValue({ value, compact }: { value: string; compact: boolean }) {
+function FormattedMainValue({ value, compact, scale = 1, formatFraction = true, onLayout }: {
+  value: string; compact: boolean; scale?: number; formatFraction?: boolean; onLayout?: (event: LayoutChangeEvent) => void;
+}) {
   const styles = useStyles();
 
-  const parsed = parseFractionDisplay(value);
+  const parsed = formatFraction ? parseFractionDisplay(value) : null;
+  const sized = { fontSize: (compact ? COMPACT_ENTRY_SIZE : ENTRY_SIZE) * scale, letterSpacing: -1.5 * scale };
 
   if (!parsed) {
     return (
       <Text
-        style={[styles.mainValue, compact && styles.mainValueCompact]}
+        onLayout={onLayout}
+        style={[styles.mainValue, compact && styles.mainValueCompact, sized]}
         numberOfLines={1}
-        adjustsFontSizeToFit
-        minimumFontScale={0.35}
       >
         {value}
       </Text>
@@ -205,17 +328,16 @@ function FormattedMainValue({ value, compact }: { value: string; compact: boolea
 
   return (
     <Text
-      style={[styles.mainValue, compact && styles.mainValueCompact]}
+      onLayout={onLayout}
+      style={[styles.mainValue, compact && styles.mainValueCompact, sized]}
       numberOfLines={1}
-      adjustsFontSizeToFit
-      minimumFontScale={0.35}
     >
       {parsed.before}
-      <Text style={[styles.inlineFraction, compact && styles.inlineFractionCompact]}>
+      <Text style={[styles.inlineFraction, { fontSize: (compact ? FontSize.heading : FontSize.screen) * scale, letterSpacing: -0.8 * scale }]}>
         {parsed.numerator}/{parsed.denominator}
       </Text>
       {parsed.after.length > 0 && (
-        <Text style={[styles.inlineUnit, compact && styles.inlineUnitCompact]}>{parsed.after}</Text>
+        <Text style={[styles.inlineUnit, { fontSize: (compact ? FontSize.screen : FontSize.display) * scale }]}>{parsed.after}</Text>
       )}
     </Text>
   );
@@ -229,7 +351,7 @@ function parseFractionDisplay(value: string): {
 } | null {
   const trimmed = value.trim();
 
-  const match = trimmed.match(/^(.*?)(\d+)\/(\d+)("?)$/);
+  const match = trimmed.match(/^(.*?)(\d+)\/(\d+)(["″]?)$/);
 
   if (!match) return null;
 
@@ -242,55 +364,27 @@ function parseFractionDisplay(value: string): {
 }
 
 const useStyles = defineStyles(({ colors: Colors }) => ({
-  display: {
-    height: 246,
-    paddingHorizontal: Space.md,
-    paddingVertical: Space.xs,
-    borderRadius: Radius.pill,
-    backgroundColor: Colors.bg,
-    borderWidth: 0,
-
-  },
-
-  valueArea: {
-    justifyContent: "flex-end",
-    height: 96,
-    paddingHorizontal: 2,
-  },
-  displayCompact: { height: 222 },
-  valueAreaCompact: { height: 72 },
-  equationScrollCompact: { height: 24 },
-  entryScrollCompact: { height: 48 },
-  mainValueCompact: { fontSize: FontSize.display, lineHeight: 48 },
-  inlineFractionCompact: { fontSize: FontSize.heading },
-  inlineUnitCompact: { fontSize: FontSize.screen },
-
-  displayPressed: {
-    opacity: 0.86,
-  },
-
-  topLine: {
-    color: Colors.textMuted,
-    fontSize: FontSize.subtitle,
-    fontWeight: "600",
-    textAlign: "right",
-    minHeight: 25,
-  },
-
-  topLineHint: {
-    color: Colors.textSubtle,
-    fontSize: FontSize.label,
-    fontWeight: "500",
-  },
-
+  display: { justifyContent: "space-between", paddingBottom: Space.xs },
+  valueArea: { paddingRight: Space.xs, gap: 0 },
+  equationInput: { height: "100%", color: Colors.text, fontVariant: ["tabular-nums"], textAlign: "right", padding: 0, borderWidth: 0, backgroundColor: Colors.transparent, includeFontPadding: false },
+  equationText: { color: Colors.text, fontVariant: ["tabular-nums"], textAlign: "right", includeFontPadding: false },
+  equationMirror: { ...StyleSheet.absoluteFill, backgroundColor: Colors.bg },
+  equationLine: { alignItems: "center", flexDirection: "row" },
+  equationFrame: { flex: 1 },
+  completedEquation: { color: Colors.textMuted, fontSize: FontSize.section, fontWeight: "400" },
+  liveEquation: { fontWeight: "600" },
+  measurement: { position: "absolute", left: 0, right: 0, top: 0, height: 0, opacity: 0 },
+  resultRow: { flexDirection: "row", alignItems: "center", gap: Space.xs, marginTop: -7 },
+  entryScroll: { flex: 1, minWidth: 0 },
   mainValue: {
     color: Colors.text,
-    fontSize: FontSize.hero,
-    fontWeight: "400",
+    fontSize: ENTRY_SIZE,
+    fontWeight: "600",
     fontVariant: ["tabular-nums"],
     textAlign: "right",
-    letterSpacing: -1.5,
+    lineHeight: 74,
   },
+  mainValueCompact: { fontSize: COMPACT_ENTRY_SIZE, lineHeight: 56 },
 
   inlineFraction: {
     color: Colors.text,
@@ -306,7 +400,7 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
   },
 
   feedbackSlot: {
-    height: 44,
+    height: 48,
     flexDirection: "row",
     gap: 6,
     alignItems: "center",
@@ -326,20 +420,6 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
     fontWeight: "500",
   },
 
-  interpretationDismiss: {
-    alignItems: "center",
-    height: 22,
-    justifyContent: "center",
-    width: 24,
-  },
-
-  interpretationDismissText: {
-    color: Colors.primary,
-    fontSize: FontSize.subtitle,
-    fontWeight: "500",
-    lineHeight: 20,
-  },
-
   error: {
     color: Colors.error,
     flex: 1,
@@ -355,68 +435,56 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
     fontWeight: "500",
   },
 
-  actionSlot: {
+  unitGroup: {
     alignItems: "center",
     flexDirection: "row",
-    height: 44,
-    justifyContent: "space-between",
+    backgroundColor: Colors.surface,
+    borderRadius: 14,
+    padding: 2,
+    marginLeft: 3,
   },
-
   unitToggle: {
     alignItems: "center",
-    backgroundColor: Colors.surface2,
-    borderColor: Colors.primaryMuted,
     borderRadius: Radius.control,
-    borderWidth: 1,
-    height: 44,
+    minHeight: 48,
+    minWidth: 58,
     justifyContent: "center",
-    minWidth: 52,
-    paddingHorizontal: 10,
-    zIndex: 2,
-
+    paddingHorizontal: 13,
   },
-
-  unitToggleText: {
-    color: Colors.primary,
-    fontSize: FontSize.caption,
-    fontWeight: "500",
-  },
-
+  selectedUnit: { backgroundColor: Colors.surface2 },
+  unitToggleText: { color: Colors.textMuted, fontSize: 15, fontWeight: "600" },
+  selectedUnitText: { color: Colors.text },
   copyButton: {
     alignItems: "center",
-    backgroundColor: Colors.primarySoft,
-    borderColor: Colors.primaryMuted,
-    borderRadius: Radius.control,
-    borderWidth: 1,
-    height: 44,
+    minHeight: 48,
     justifyContent: "center",
-    minWidth: 86,
-    paddingHorizontal: 11,
-
+    minWidth: 48,
+    maxWidth: "33%",
+    borderRadius: Radius.control,
   },
-
-  copyButtonText: {
-    color: Colors.primary,
-    fontSize: FontSize.caption,
-    fontWeight: "500",
-  },
+  copyButtonText: { color: Colors.primary, fontSize: FontSize.caption, fontWeight: "600" },
+  copyError: { color: Colors.error },
 
   actionPressed: {
     opacity: 0.72,
     transform: [{ scale: 0.98 }],
-
   },
-  toolbar: { flexDirection: "row", height: 44, alignItems: "center", justifyContent: "space-between" },
-  editButton: { minHeight: 44, minWidth: 54, paddingHorizontal: Space.xs, justifyContent: "center", alignItems: "center" },
+  precision: {
+    alignItems: "center", justifyContent: "center", flexDirection: "row",
+    minHeight: 48, minWidth: 74, paddingHorizontal: Space.xs, gap: 6, borderRadius: Radius.control,
+  },
+  precisionValue: { color: Colors.primary, fontSize: FontSize.body, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  toolbar: { flexDirection: "row", minHeight: 48, alignItems: "center", justifyContent: "space-between" },
+  detailLabel: { color: Colors.textMuted, fontSize: FontSize.caption, fontWeight: "500", marginTop: Space.sm },
+  fullCalculation: { fontSize: FontSize.subtitle, lineHeight: 28 },
+  editButton: { minHeight: 48, minWidth: 54, paddingHorizontal: Space.xs, justifyContent: "center", alignItems: "center" },
   editText: { color: Colors.textMuted, fontSize: FontSize.caption, fontWeight: "500" },
-  equationScroll: { flexGrow: 0, height: 26 },
-  entryScroll: { flexGrow: 0, height: 70 },
   equationContent: { flexGrow: 1, justifyContent: "flex-end", alignItems: "center" },
   detailsIcon: { color: Colors.textMuted, fontSize: FontSize.body },
   detailSafe: { flex: 1, justifyContent: "flex-end" },
   detailScrim: { ...StyleSheet.absoluteFill, backgroundColor: Colors.overlay },
   detailSheet: { backgroundColor: Colors.surface, padding: Space.md, borderTopLeftRadius: Radius.sheet, borderTopRightRadius: Radius.sheet, maxHeight: "75%" },
-  detailTitle: { fontFamily: Fonts.heading, color: Colors.text, fontSize: FontSize.subtitle, fontWeight: "500", flexShrink: 1 },
+  detailTitle: { fontFamily: Fonts.heading, color: Colors.text, fontSize: FontSize.subtitle, fontWeight: "600", flexShrink: 1 },
   detailBody: { color: Colors.text, fontSize: FontSize.label, lineHeight: 23, marginVertical: 10 },
   detailError: { color: Colors.error, fontSize: FontSize.label, lineHeight: 23, marginVertical: 10 },
 }));

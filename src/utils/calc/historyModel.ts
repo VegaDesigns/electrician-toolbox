@@ -26,6 +26,16 @@ export function retainHistory(items: CalcHistoryItem[], recentLimit = 50): CalcH
   });
 }
 
+/** Unpinning returns the calculation to the front of Recent, even after 50 newer results. */
+export function toggleHistoryPin(items: CalcHistoryItem[], id: string): CalcHistoryItem[] {
+  const target = items.find(item => item.id === id);
+  if (!target) return items;
+  if (target.isFavorite) {
+    return retainHistory([{ ...target, isFavorite: false }, ...items]);
+  }
+  return items.map(item => item.id === id ? { ...item, isFavorite: true } : item);
+}
+
 // Undo preserves newer work and favorite changes.
 export function restoreHistory(current: CalcHistoryItem[], removed: CalcHistoryItem[]): CalcHistoryItem[] {
   const ids = new Set(current.map((item) => item.id));

@@ -15,8 +15,12 @@ export function reviewFit(bend: Bend, r: Result, size: number, precision: Precis
   const issues: FitIssue[] = [];
   const add = (title: string, message: string, blocksLayout = false) => issues.push({ title, message, blocksLayout });
   const rounded = r.marks.map(m => Math.round(m.at * precision));
-  if (Math.round(r.value * precision) === 0 || rounded.some((n, i) => i > 0 && n <= rounded[i - 1])) {
+  if (Math.round(r.value * precision) === 0 || r.gaps.some(gap => Math.round(gap * precision) === 0)
+      || rounded.some((n, i) => i > 0 && n <= rounded[i - 1])) {
     add("Marks are too close to display", "At this precision, the layout rounds to zero or puts two marks at the same location. Use finer precision or increase the dimensions.", true);
+    // A secondary caution must not put a hidden mark or a rounded zero back on screen.
+    add("Check tool clearance", "The dimensions still need a clearance check. Confirm the limits of the actual bender before using any revised layout.");
+    return { issues, referenceRadius: radius };
   }
   if (bend === "stub") {
     if (r.value < 1) add("Check the minimum stub", `The mark is only ${f(r.value)} from the tip. A positive mark does not guarantee the hook can grip it. Check your shoe’s minimum stub length.`);

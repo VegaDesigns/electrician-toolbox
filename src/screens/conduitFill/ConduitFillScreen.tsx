@@ -1,11 +1,18 @@
+import { useI18n } from "../../i18n";
+import { ScreenHeader, ScreenTitle } from "../../components/ScreenHeader";
+import { conduitDraft } from "../../state/fillDrafts";
+import { useSessionField } from "../../hooks/useSessionField";
+import { ResetDraftButton } from "../../components/fillGuide/ResetDraftButton";
+import { returnHome } from "../../utils/navigation";
 import { FeedbackPressable as Pressable } from "../../components/FeedbackPressable";
 import { BackButton } from "../../components/BackButton";
 import * as Haptics from "expo-haptics";
-import { router } from "expo-router";
 import React, { useMemo, useState } from "react";
 import { Modal, ScrollView, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
+import { RacewayArt } from "../../components/fillGuide/FillArt";
+import { AppIcon } from "../../components/AppIcon";
 import { FillModeSwitch } from "../../components/fillGuide/FillModeSwitch";
 import { FillQuantityControl } from "../../components/fillGuide/FillQuantityControl";
 import {
@@ -21,12 +28,6 @@ import {
 } from "../../utils/conduitFill/conduitFill";
 import { useStyles } from "./styles";
 
-type WireRow = {
-  id: number;
-  quantity: number;
-  size: WireSize;
-};
-
 const QUICK_CONDUITS: ConduitType[] = ["emt", "pvc40", "rmc"];
 const OTHER_CONDUITS: ConduitType[] = ["imc", "pvc80"];
 const QUICK_SIZES: ConduitSize[] = ["1/2", "3/4", "1"];
@@ -41,16 +42,15 @@ function displayWireSize(size: WireSize) {
 
 export default function ConduitFillScreen() {
   const styles = useStyles();
+  const { t } = useI18n();
 
-  const [conduitType, setConduitType] = useState<ConduitType>("emt");
-  const [conduitSize, setConduitSize] = useState<ConduitSize>("3/4");
+  const [conduitType, setConduitType] = useSessionField(conduitDraft, "conduitType");
+  const [conduitSize, setConduitSize] = useSessionField(conduitDraft, "conduitSize");
   const [showOtherConduits, setShowOtherConduits] = useState(false);
   const [showOtherSizes, setShowOtherSizes] = useState(false);
   const [sizePickerRowId, setSizePickerRowId] = useState<number | null>(null);
-  const [nextRowId, setNextRowId] = useState(2);
-  const [wires, setWires] = useState<WireRow[]>([
-    { id: 1, quantity: 3, size: "12" },
-  ]);
+  const [nextRowId, setNextRowId] = useSessionField(conduitDraft, "nextRowId");
+  const [wires, setWires] = useSessionField(conduitDraft, "wires");
 
   const entries = wires.map(({ quantity, size }) => ({ quantity, size }));
   const result = useMemo(
@@ -124,17 +124,15 @@ export default function ConduitFillScreen() {
 
   return (
     <SafeAreaView edges={["top", "bottom"]} style={styles.safe}>
-      <View style={styles.header}>
-        <BackButton accessibilityLabel="Return to toolbox home"
+      <ScreenHeader>
+        <BackButton accessibilityLabel={t("Return to toolbox home")}
           onPress={() => {
             pulse();
-            router.replace("/");
+            returnHome();
           }} />
-        <View style={styles.headerCopy}>
-          <Text style={styles.headerEyebrow}>FILL GUIDE</Text>
-          <Text style={styles.headerTitle}>Conduit Fill</Text>
-        </View>
-      </View>
+        <ScreenTitle>{t("Conduit Fill")}</ScreenTitle>
+        <ResetDraftButton label={t("Reset conduit calculation")} onPress={() => { pulse(); conduitDraft.reset(); }} />
+      </ScreenHeader>
 
       <View style={styles.modeSwitchWrap}>
         <FillModeSwitch mode="conduit" />
@@ -146,11 +144,11 @@ export default function ConduitFillScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.introRow}>
-          <View style={styles.stepBadge}><Text style={styles.stepBadgeText}>1</Text></View>
           <View style={styles.stepCopy}>
-            <Text style={styles.sectionTitle}>Choose conduit</Text>
-            <Text style={styles.sectionHint}>Tap what is printed on the raceway.</Text>
+            <Text accessibilityRole="header" style={styles.heroTitle}>{t("Choose conduit")}</Text>
+            <Text style={styles.sectionHint}>{t("Tap what is printed on the raceway.")}</Text>
           </View>
+          <RacewayArt type={conduitType} />
         </View>
 
         <View style={styles.choiceRow}>
@@ -158,9 +156,11 @@ export default function ConduitFillScreen() {
             <Pressable
               accessibilityRole="button"
               key={type}
+              accessibilityState={{ selected: conduitType === type }}
               onPress={() => chooseConduit(type)}
               style={({ pressed }) => [
                 styles.choice,
+                type === "pvc40" && styles.pvcChoice,
                 conduitType === type && styles.choiceSelected,
                 pressed && styles.pressed,
               ]}
@@ -177,8 +177,10 @@ export default function ConduitFillScreen() {
               pulse();
               setShowOtherConduits((current) => !current);
             }}
+            accessibilityState={{ expanded: showOtherConduits, selected: selectedConduitIsOther }}
             style={({ pressed }) => [
               styles.choice,
+              conduitType === "pvc80" && styles.pvcChoice,
               selectedConduitIsOther && styles.choiceSelected,
               pressed && styles.pressed,
             ]}
@@ -186,7 +188,7 @@ export default function ConduitFillScreen() {
             <Text style={[
               styles.choiceText,
               selectedConduitIsOther && styles.choiceTextSelected,
-            ]}>Other {showOtherConduits ? "⌃" : "⌄"}</Text>
+            ]}>{selectedConduitIsOther ? CONDUIT_LABELS[conduitType] : t("Other")} {showOtherConduits ? "⌃" : "⌄"}</Text>
           </Pressable>
         </View>
 
@@ -196,6 +198,7 @@ export default function ConduitFillScreen() {
               <Pressable
                 accessibilityRole="button"
                 key={type}
+                accessibilityState={{ selected: conduitType === type }}
                 onPress={() => chooseConduit(type)}
                 style={({ pressed }) => [
                   styles.expandedChoice,
@@ -212,10 +215,9 @@ export default function ConduitFillScreen() {
         <View style={styles.divider} />
 
         <View style={styles.introRow}>
-          <View style={styles.stepBadge}><Text style={styles.stepBadgeText}>2</Text></View>
           <View style={styles.stepCopy}>
-            <Text style={styles.sectionTitle}>Choose size</Text>
-            <Text style={styles.sectionHint}>Trade size in inches.</Text>
+            <Text accessibilityRole="header" style={styles.sectionTitle}>{t("Choose size")}</Text>
+            <Text style={styles.sectionHint}>{t("Trade size in inches.")}</Text>
           </View>
         </View>
 
@@ -224,9 +226,10 @@ export default function ConduitFillScreen() {
             <Pressable
               accessibilityRole="button"
               key={size}
+              accessibilityState={{ selected: conduitSize === size }}
               onPress={() => chooseSize(size)}
               style={({ pressed }) => [
-                styles.sizeChoice,
+                styles.choice,
                 conduitSize === size && styles.choiceSelected,
                 pressed && styles.pressed,
               ]}
@@ -243,8 +246,9 @@ export default function ConduitFillScreen() {
               pulse();
               setShowOtherSizes((current) => !current);
             }}
+            accessibilityState={{ expanded: showOtherSizes, selected: selectedSizeIsOther }}
             style={({ pressed }) => [
-              styles.sizeChoice,
+              styles.choice,
               selectedSizeIsOther && styles.choiceSelected,
               pressed && styles.pressed,
             ]}
@@ -252,7 +256,7 @@ export default function ConduitFillScreen() {
             <Text style={[
               styles.sizeChoiceText,
               selectedSizeIsOther && styles.choiceTextSelected,
-            ]}>Other {showOtherSizes ? "⌃" : "⌄"}</Text>
+            ]}>{selectedSizeIsOther ? `${conduitSize}″` : t("Other")} {showOtherSizes ? "⌃" : "⌄"}</Text>
           </Pressable>
         </View>
 
@@ -262,8 +266,10 @@ export default function ConduitFillScreen() {
               <Pressable
                 accessibilityRole="button"
                 key={size}
+                accessibilityState={{ selected: conduitSize === size }}
                 onPress={() => chooseSize(size)}
                 style={({ pressed }) => [
+                  styles.expandedChoice,
                   styles.smallExpandedChoice,
                   conduitSize === size && styles.expandedChoiceSelected,
                   pressed && styles.pressed,
@@ -278,25 +284,24 @@ export default function ConduitFillScreen() {
         <View style={styles.divider} />
 
         <View style={styles.introRow}>
-          <View style={styles.stepBadge}><Text style={styles.stepBadgeText}>3</Text></View>
           <View style={styles.stepCopy}>
-            <Text style={styles.sectionTitle}>Add wires</Text>
-            <Text style={styles.sectionHint}>Copper THHN / THWN-2</Text>
+            <Text accessibilityRole="header" style={styles.sectionTitle}>{t("Add wires")}</Text>
+            <Text style={styles.sectionHint}>{t("Copper THHN / THWN-2")}</Text>
           </View>
         </View>
 
         <View style={styles.wireList}>
           {wires.map((wire) => (
-            <View key={wire.id} style={styles.wireRow}>
+            <View key={wire.id} style={styles.wireTopRow}>
               <FillQuantityControl
-                accessibilityLabel={`${displayWireSize(wire.size)} wire quantity`}
+                accessibilityLabel={t("{{size}} wire quantity", { size: displayWireSize(wire.size) })}
                 onChange={(quantity) => setQuantity(wire.id, quantity)}
                 value={wire.quantity}
               />
 
               <Pressable
-                accessibilityHint="Opens the wire size list"
-                accessibilityLabel={`Wire size ${displayWireSize(wire.size)}`}
+                accessibilityHint={t("Opens the wire size list")}
+                accessibilityLabel={t("Wire size {{size}}", { size: displayWireSize(wire.size) })}
                 accessibilityRole="button"
                 onPress={() => {
                   pulse();
@@ -304,21 +309,21 @@ export default function ConduitFillScreen() {
                 }}
                 style={({ pressed }) => [styles.wireSizeButton, pressed && styles.pressed]}
               >
-                <View>
-                  <Text style={styles.wireSizeLabel}>WIRE SIZE</Text>
-                  <Text style={styles.wireSizeValue}>{displayWireSize(wire.size)}</Text>
+                <View style={styles.flexibleCopy}>
+                  <Text style={styles.controlLabel}>{t("Wire size")}</Text>
+                  <Text style={styles.controlValue}>{displayWireSize(wire.size)}</Text>
                 </View>
-                <Text style={styles.chevron}>⌄</Text>
+                <AppIcon name="down" color={styles.chevron.color} size={18} />
               </Pressable>
 
               {wires.length > 1 ? (
                 <Pressable
-                  accessibilityLabel="Remove this wire row"
+                  accessibilityLabel={t("Remove this wire row")}
                   accessibilityRole="button"
                   onPress={() => removeWire(wire.id)}
                   style={({ pressed }) => [styles.removeButton, pressed && styles.pressed]}
                 >
-                  <Text style={styles.removeButtonText}>×</Text>
+                  <AppIcon name="close" color={styles.removeButtonText.color} size={21} />
                 </Pressable>
               ) : null}
             </View>
@@ -331,20 +336,20 @@ export default function ConduitFillScreen() {
           style={({ pressed }) => [styles.addWireButton, pressed && styles.pressed]}
         >
           <Text style={styles.addWireIcon}>＋</Text>
-          <Text style={styles.addWireText}>Add another wire size</Text>
+          <Text style={styles.addWireText}>{t("Add another wire size")}</Text>
         </Pressable>
 
         <View style={[styles.resultCard, !result.fits && styles.resultCardFail]}>
-          <View style={styles.resultTopRow}>
-            <View>
-              <Text style={styles.resultEyebrow}>RESULT</Text>
+          <View style={styles.resultTopRow} accessibilityLiveRegion="polite">
+            <View style={styles.resultCopy}>
+              <Text style={styles.resultEyebrow}>{t("RESULT")}</Text>
               <Text style={[styles.resultStatus, !result.fits && styles.resultStatusFail]}>
-                {result.fits ? "FITS" : "TOO FULL"}
+                {result.fits ? t("FITS") : t("TOO FULL")}
               </Text>
             </View>
-            <View style={[styles.fillBadge, !result.fits && styles.fillBadgeFail]}>
+            <View style={styles.fillBadge}>
               <Text style={styles.fillBadgeValue}>{result.fillPercent.toFixed(1)}%</Text>
-              <Text style={styles.fillBadgeLabel}>USED</Text>
+              <Text style={styles.fillBadgeLabel}>{t("USED")}</Text>
             </View>
           </View>
 
@@ -364,35 +369,38 @@ export default function ConduitFillScreen() {
             />
           </View>
           <View style={styles.meterLabels}>
-            <Text style={styles.meterLabel}>{result.conductorCount} conductors</Text>
-            <Text style={styles.meterLabel}>{result.fillLimitPercent}% allowed</Text>
+            <Text style={styles.meterLabel}>{t("{{count}} conductors", { count: result.conductorCount })}</Text>
+            <Text style={styles.meterLabel}>{t("{{percent}}% nominal", { percent: result.fillLimitPercent })}</Text>
           </View>
+          <Text style={styles.codeNoteText}>
+            {t("Area used {{used}} in². Rounded limit {{limit}} in².", {
+              used: result.usedArea.toFixed(4), limit: result.allowableArea.toFixed(3),
+            })}
+          </Text>
 
           <View style={styles.resultDetails}>
             <View style={styles.detailBlock}>
-              <Text style={styles.detailLabel}>SELECTED</Text>
+              <Text style={styles.detailLabel}>{t("SELECTED")}</Text>
               <Text style={styles.detailValue}>{conduitSize}″ {CONDUIT_LABELS[conduitType]}</Text>
             </View>
             <View style={styles.detailRule} />
             <View style={styles.detailBlock}>
-              <Text style={styles.detailLabel}>{result.fits ? "ROOM FOR" : "USE AT LEAST"}</Text>
+              <Text style={styles.detailLabel}>{result.fits ? t("ROOM FOR") : t("USE AT LEAST")}</Text>
               <Text style={styles.detailValue}>
                 {result.fits && lastWire
-                  ? `${maxAdditional} more ${displayWireSize(lastWire.size)}`
+                  ? t("{{count}} more {{size}}", { count: maxAdditional, size: displayWireSize(lastWire.size) })
                   : minimumSize
                     ? `${minimumSize}″ ${CONDUIT_LABELS[conduitType]}`
-                    : "Larger raceway"}
+                    : t("Larger raceway")}
               </Text>
             </View>
           </View>
         </View>
 
         <View style={styles.codeNote}>
-          <Text style={styles.codeNoteTitle}>FIELD REFERENCE</Text>
+          <Text style={styles.codeNoteTitle}>{t("FIELD REFERENCE")}</Text>
           <Text style={styles.codeNoteText}>
-            Physical fill only. Verify conductor construction, raceway dimensions,
-            adjustment requirements, local rules, and job specifications before installation.
-          </Text>
+            {t("Physical fill only. Verify conductor construction, raceway dimensions, adjustment requirements, local rules, and job specifications before installation.")}</Text>
         </View>
       </ScrollView>
 
@@ -408,16 +416,16 @@ export default function ConduitFillScreen() {
             <View style={styles.sheet}>
               <View style={styles.sheetHandle} />
               <View style={styles.sheetHeader}>
-                <View>
-                  <Text style={styles.sheetEyebrow}>COPPER THHN / THWN-2</Text>
-                  <Text style={styles.sheetTitle}>Choose wire size</Text>
+                <View style={styles.flexibleCopy}>
+                  <Text style={styles.sheetEyebrow}>{t("COPPER THHN / THWN-2")}</Text>
+                  <Text style={styles.sheetTitle}>{t("Choose wire size")}</Text>
                 </View>
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => setSizePickerRowId(null)}
                   style={styles.doneButton}
                 >
-                  <Text style={styles.doneButtonText}>Done</Text>
+                  <Text style={styles.doneButtonText}>{t("Done")}</Text>
                 </Pressable>
               </View>
               <ScrollView contentContainerStyle={styles.wireSizeGrid}>
@@ -426,6 +434,7 @@ export default function ConduitFillScreen() {
                   return (
                     <Pressable
                       accessibilityRole="button"
+                      accessibilityState={{ selected }}
                       key={size}
                       onPress={() => chooseWireSize(size)}
                       style={({ pressed }) => [

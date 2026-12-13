@@ -1,6 +1,28 @@
 import type { ResolvedMode, ThemeId } from './preferences';
 type Palette = { bg: string; surface: string; ink: string; muted: string; accent: string; action?: string; on: string; soft: string; rule: string; key: string };
 const palettes: Record<ThemeId, Record<ResolvedMode, Palette>> = {
+  signature: {
+    dark: {
+      bg: "#101010", surface: "#222122", key: "#323031", ink: "#FAF6F1", muted: "#BFBAB8",
+      accent: "#EFB18B", on: "#24170F", soft: "#402C23", rule: "#393739",
+    },
+    light: {
+      bg: "#FCFBFA", surface: "#EEEFF1", key: "#FFFFFF", ink: "#0B2032", muted: "#51606E",
+      accent: "#123857", on: "#FFFFFF", soft: "#DEEBF7", rule: "#D6D9DF",
+    },
+  },
+  "volt": {
+    light: {
+      bg: "#F1F4F8", surface: "#FFFFFF", ink: "#0C1B30", muted: "#475972",
+      accent: "#365810", action: "#B6EE37", on: "#0C1B16",
+      soft: "#E8F5CA", rule: "#DCE3EC", key: "#E6EBF2",
+    },
+    dark: {
+      bg: "#09111E", surface: "#131F30", ink: "#F4F8FF", muted: "#A9B9CE",
+      accent: "#C0F448", action: "#BDF13B", on: "#10200B",
+      soft: "#253825", rule: "#27374D", key: "#1E2D41",
+    },
+  },
   "forest": {
     "light": {
       "bg": "#F3F0E8",
@@ -279,6 +301,8 @@ const palettes: Record<ThemeId, Record<ResolvedMode, Palette>> = {
   }
 };
 export const themeNames: Record<ThemeId, string> = {
+  signature: "WirIQ",
+  "volt": "Volt",
   "forest": "Forest",
   "ocean": "Ocean",
   "clay": "Clay",
@@ -292,6 +316,8 @@ export const themeNames: Record<ThemeId, string> = {
   "steel": "Steel"
 };
 export const themeDescriptions: Record<ThemeId, string> = {
+  signature: "Graphite in dark mode · Porcelain in light mode",
+  "volt": "Midnight navy · electric lime",
   "forest": "Warm paper · evergreen",
   "ocean": "Cool gray · soft blue",
   "clay": "Warm neutrals · terracotta",
@@ -306,10 +332,12 @@ export const themeDescriptions: Record<ThemeId, string> = {
 };
 function colors(p: Palette, dark: boolean) {
   return {
+    illustrationCopper:dark?'#FFBD7C':'#A84C08', illustrationBlue:dark?'#84C8FF':'#1267A4',
+    cardShadow:dark?'rgba(0,0,0,0.15)':'rgba(15,30,48,0.045)',
     bg:p.bg, surface:p.surface, surface2:p.key, surface3:p.soft,
     border:p.rule, borderStrong:p.muted, text:p.ink, textMuted:p.muted, textSubtle:p.muted,
     primary:p.accent, action:p.action ?? p.accent, primarySoft:p.soft, primaryMuted:p.accent,
-    key:p.bg, keyOperator:p.soft, keyUtility:p.key, keyDanger:dark?'#4A2927':'#F4DDDA',
+    key:p.surface, keyOperator:p.soft, keyUtility:p.key, keyDanger:dark?'#4A2927':'#F4DDDA',
     error:dark?'#F5B1A8':'#91362C', errorSoft:dark?'#4A2927':'#F4DDDA',
     success:dark?'#A4D1B6':'#2C6648', successSoft:dark?'#203F30':'#E2EEE5',
     warning:dark?'#EAC38E':'#805116', warningSoft:dark?'#46351F':'#F5E8D1',
@@ -322,6 +350,7 @@ export const themeCatalog = Object.fromEntries(Object.entries(palettes).map(([id
 
 /** Physical wire and conduit artwork colors must not change with the user theme. */
 export const ReferenceColors = {
+  conduitSteel: ["#353537", "#a7a69f", "#dadbd7", "#b8b8b7", "#a2a3a3", "#cac9c8", "#e6e6e5", "#fcfcfb", "#fbfaf8", "#e2e1df", "#bebebe", "#99999a", "#77797c", "#58595a", "#424344", "#303031", "#232324", "#333334", "#656666", "#aaa8a4", "#3c3b3a"],
   "color000": "#000",
   "color344653": "#344653",
   "color526A7B": "#526A7B",

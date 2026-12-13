@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { APPEARANCE_KEY, createAppearanceStore, defaultAppearance, parseAppearance, resolveMode, themeCollections, themeIds } from "./preferences";
+import { assignFavorite, defaultFavorites, isFavoriteSet, matchesTool, toolIds } from "../toolbox";
 import { themeCatalog } from "./color";
 
 test("theme collections expose every selectable family exactly once", () => {
@@ -60,3 +61,26 @@ for (const [id, modes] of Object.entries(themeCatalog)) for (const [mode, c] of 
     for (const [fg, bg] of [[c.inverseText, c.action], [c.primary, c.primarySoft], [c.error, c.errorSoft], [c.success, c.successSoft], [c.warning, c.warningSoft]]) assert.ok(contrast(fg, bg) >= 4.5, `${fg} on ${bg}`);
   });
 }
+
+test("favorites can be reordered, replaced and saved without changing the defaults or losing tools", () => {
+  const swapped = assignFavorite(defaultFavorites, 0, "workpad");
+  const changed = assignFavorite(swapped, 3, "learn-practice");
+  assert.deepEqual(changed, ["workpad", "bending", "panel-colors", "learn-practice"]);
+  assert.deepEqual(defaultFavorites, ["bending", "workpad", "panel-colors", "job-board"]);
+  assert.ok(isFavoriteSet(changed));
+  assert.equal(toolIds.length, 8);
+  const appearance = { ...defaultAppearance, toolView: "list", language: "es", favorites: changed, favoriteLayout: "featured", startScreen: "all" };
+  assert.deepEqual(parseAppearance(JSON.stringify(appearance)), appearance);
+  for (const favorites of [[], ["workpad"], [...changed, "job-board"], [...changed.slice(0, 3), "workpad"], [...changed.slice(0, 3), "missing"], "bad"]) {
+    const parsed = parseAppearance(JSON.stringify({ ...appearance, favorites }));
+    assert.equal(parsed.favorites, undefined);
+    assert.equal(parsed.language, "es");
+    assert.equal(parsed.toolView, "list");
+  }
+});
+test("tool search covers common terms and accent-insensitive Spanish", () => {
+  assert.ok(matchesTool("conduit-fill", "box fill", s => s));
+  assert.ok(matchesTool("workpad", "calculator", s => s));
+  assert.ok(matchesTool("wire-guide", "Guia", () => "Guía"));
+  assert.ok(!matchesTool("workpad", "box fill", s => s));
+});

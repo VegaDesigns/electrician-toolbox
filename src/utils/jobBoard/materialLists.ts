@@ -1,3 +1,5 @@
+import { MAX_SAVED_FIELD_CHARS } from "../storage/limits";
+
 export type ListLine = { id: string; text: string; done: boolean; previous: string[]; kind?: "material" | "note" };
 export type MaterialList = { id: string; title: string; lines: ListLine[]; completed: boolean; createdAt: number };
 export type MaterialLists = { lists: MaterialList[] };
@@ -16,6 +18,20 @@ export function materialParts(text: string): { quantity: string; description: st
 export function materialText(quantity: string, description: string): string {
   const count = Number(quantity);
   return Number.isSafeInteger(count) && count > 0 ? `${count} - ${description.trim()}` : description.trim();
+}
+
+/** Validate the entire pasted string. Removing separators can turn "1.5" into "15". */
+export function validQuantityInput(value: string, kind: "list" | "board"): boolean {
+  return kind === "list" ? /^\d{0,6}$/.test(value) : /^\d{1,5}$/.test(value) && Number(value) > 0;
+}
+
+export const FIELD_TOO_LONG = "This entry is too long. Shorten it to keep it in your backup.";
+
+/** A null quantity denotes a note. Count the prefix that will be stored with a material. */
+export function listEntryIssue(text: string, quantity: string | null): string | null {
+  if (quantity !== null && !validQuantityInput(quantity, "list")) return "Use 0 to 999999 whole units.";
+  const savedText = quantity === null ? text.trim() : materialText(quantity, text);
+  return savedText.length > MAX_SAVED_FIELD_CHARS ? FIELD_TOO_LONG : null;
 }
 
 export function restoreLine(line: ListLine): ListLine {

@@ -1,10 +1,17 @@
-import { FeedbackPressable as Pressable } from "../../components/FeedbackPressable";
+import { useMeasurementI18n } from "../bending/measurementI18n";
+import { useBetaAccess } from "../../beta";
+import { assertBetaNewPinAllowed, betaPinRequiresPro, BetaUsageLimitError } from "../../utils/purchases/betaUsageMutations";
+import { IconButton } from "../../components/IconButton";
+import { ScreenHeader, ScreenTitle } from "../../components/ScreenHeader";
+import { returnHome } from "../../utils/navigation";
+import { useStoredValue } from "../../hooks/useStoredValue";
+import { workpadPreferences } from "../../state/preferenceStores";
+import { StorageStatus } from "../../components/StorageStatus";
 import { BackButton } from "../../components/BackButton";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
-import { router } from "expo-router";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, Text, useWindowDimensions, View } from "react-native";
+import { ScrollView, TextInput, useWindowDimensions } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import CalcDisplay, {
@@ -13,7 +20,6 @@ import CalcDisplay, {
 } from "../../components/workpad/CalcDisplay";
 import CalcKeypad from "../../components/workpad/CalcKeypad";
 import HistoryDrawer from "../../components/workpad/HistoryDrawer";
-import SmartInputSheet from "../../components/workpad/SmartInputSheet";
 import WorkpadSettingsSheet from "../../components/workpad/WorkpadSettingsSheet";
 
 import {
@@ -33,6 +39,7 @@ import {
   type Precision,
 } from "../../utils/calc/measure";
 import { parseSmartExpression } from "../../utils/calc/parser";
+import { clampSelection, editEquationFraction, editEquationKey, type EquationEdit, type EquationSelection } from "../../utils/calc/equationEdit";
 import {
   inferPreferredResultFormat,
   shouldOfferUnitToggle,
@@ -50,29 +57,10 @@ import {
   toggleCalcHistoryFavorite,
   type CalcHistoryItem,
 } from "../../utils/storage/calcHistory";
-import {
-  DEFAULT_WORKPAD_PREFERENCES,
-  loadWorkpadPreferences,
-  saveWorkpadPreferences,
-} from "../../utils/storage/preferences";
 
 import { useStyles } from "./styles";
 
 type FractionPick = { label: string; value: number };
-
-function HistoryIcon() {
-  const styles = useStyles();
-
-  return (
-    <View aria-hidden style={styles.historyIcon}>
-      <View style={styles.historyClockFace}>
-        <View style={styles.historyClockHour} />
-        <View style={styles.historyClockMinute} />
-        <View style={styles.historyClockCenter} />
-      </View>
-    </View>
-  );
-}
 
 function formatCleanDecimal(n: number, maxDecimals = 6): string {
   if (!Number.isFinite(n)) return "0";
@@ -147,6 +135,9 @@ function formatInchesOnlyFraction(
 }
 
 export default function WorkpadScreen() {
+  const { t } = useMeasurementI18n();
+  const beta = useBetaAccess();
+  const testFree = beta.restricted && !beta.isPro;
   const styles = useStyles();
 
   const { height } = useWindowDimensions();
@@ -154,7 +145,9 @@ export default function WorkpadScreen() {
   const [state, setState] = useState(createInitialCalcState());
   const [isFracOpen, setIsFracOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
-  const [isSmartInputOpen, setIsSmartInputOpen] = useState(false);
+  const [equationEdit, setEquationEdit] = useState<EquationEdit | null>(null);
+  const equationEditRef = useRef<EquationEdit | null>(null);
+  const equationInputRef = useRef<TextInput>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [historyItems, setHistoryItems] = useState<CalcHistoryItem[]>([]);
   const [removedHistory, setRemovedHistory] = useState<CalcHistoryItem[]>([]);
@@ -162,10 +155,9 @@ export default function WorkpadScreen() {
   const [recalledPrecision, setRecalledPrecision] = useState<Precision | null>(null);
   const [cleanedExpression, setCleanedExpression] = useState("");
   const [copyLabel, setCopyLabel] = useState("Copy answer");
-  const [precision, setPrecision] = useState<Precision>(
-    DEFAULT_WORKPAD_PREFERENCES.precision,
-  );
-  const [preferencesLoaded, setPreferencesLoaded] = useState(false);
+  const stored = useStoredValue(workpadPreferences);
+  const { precision } = stored.value;
+  const setPrecision = (precision: Precision) => { void stored.setValue({ precision }); };
   const [selectedResultKey, setSelectedResultKey] =
     useState<ResultFormatKey>("ft-in");
 
@@ -174,9 +166,13 @@ export default function WorkpadScreen() {
   const skipNextHistorySaveRef = useRef(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const isCompact = height - insets.top - insets.bottom < 740;
+  const availableHeight = height - insets.top - insets.bottom;
+  const isCompact = availableHeight < 740;
+  // Leave most of the available height for equal-sized keys, even on short phones.
+  const displayHeight = Math.round(Math.min(244, Math.max(148, (availableHeight - 86) / 3.5)));
+  const [pendingUnit, setPendingUnit] = useState<"ft-in" | "rounded-in" | null>(null);
 
-  const expression = useMemo(() => getExpressionString(state), [state]);
+  const expression = equationEdit?.text ?? getExpressionString(state);
 
   const result: CalcResult | null = state.lastResult;
 
@@ -252,20 +248,6 @@ export default function WorkpadScreen() {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
-
-  useEffect(() => {
-    loadWorkpadPreferences()
-      .then((preferences) => {
-        setPrecision(preferences.precision);
-      })
-      .finally(() => setPreferencesLoaded(true));
-  }, []);
-
-  useEffect(() => {
-    if (!preferencesLoaded) return;
-
-    saveWorkpadPreferences({ precision }).catch(() => {});
-  }, [precision, preferencesLoaded]);
 
   useEffect(() => {
     if (!hasResult || !result || state.lastExpression.trim().length === 0) {
@@ -385,6 +367,23 @@ export default function WorkpadScreen() {
       setCleanedExpression("");
     }
 
+    if (key === "C") {
+      setPendingUnit(null);
+      endEquationEdit();
+      setState(createInitialCalcState());
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      return;
+    }
+    if (equationEditRef.current) {
+      if (key === "=") calculateEditedEquation();
+      else {
+        changeEquation(editEquationKey(equationEditRef.current, key));
+        equationInputRef.current?.focus();
+      }
+      Haptics.selectionAsync().catch(() => {});
+      return;
+    }
+
     if (
       hasResult &&
       result?.kind === "number" &&
@@ -432,9 +431,10 @@ export default function WorkpadScreen() {
       if (key === "=" && next.error === null) {
         if (next.lastResult?.kind === "measure") {
           setSelectedResultKey(
-            inferPreferredResultFormat(next.lastExpression, "measure"),
+            pendingUnit ?? inferPreferredResultFormat(next.lastExpression, "measure"),
           );
         }
+        setPendingUnit(null);
 
         if (next.lastResult?.kind === "number") {
           setSelectedResultKey("standard");
@@ -443,7 +443,7 @@ export default function WorkpadScreen() {
         Haptics.notificationAsync(
           Haptics.NotificationFeedbackType.Success,
         ).catch(() => {});
-      } else if (key === "C" || key === "⌫") {
+      } else if (key === "⌫") {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       } else {
         Haptics.selectionAsync().catch(() => {});
@@ -455,6 +455,13 @@ export default function WorkpadScreen() {
 
   function onPickFraction(f: FractionPick) {
     setRecalledPrecision(null);
+    if (equationEditRef.current) {
+      changeEquation(editEquationFraction(equationEditRef.current, f.label));
+      setIsFracOpen(false);
+      equationInputRef.current?.focus();
+      Haptics.selectionAsync().catch(() => {});
+      return;
+    }
     setState((prev) => {
       const r = applyFraction(prev.buffer, f.label);
 
@@ -475,12 +482,14 @@ export default function WorkpadScreen() {
     Haptics.selectionAsync().catch(() => {});
   }
 
-  function onToggleResultUnit() {
-    const showingFeet =
-      selectedResultKey === "ft-in" || selectedResultKey === "decimal-ft";
-    setSelectedResultKey(showingFeet ? "rounded-in" : "ft-in");
-    setCopyLabel("Copy answer");
-    Haptics.selectionAsync().catch(() => {});
+  function chooseUnit(unit: "ft-in" | "rounded-in") {
+    // A deliberate choice applies once. Unmodified entries still infer their
+    // units from the expression, and plain arithmetic stays unitless.
+    if (hasResult) onSelectResultOption(unit);
+    else {
+      setPendingUnit(unit);
+      Haptics.selectionAsync().catch(() => {});
+    }
   }
 
   function onCopyPrimary() {
@@ -536,12 +545,17 @@ export default function WorkpadScreen() {
   }
 
   function onToggleHistoryFavorite(id: string) {
-    toggleCalcHistoryFavorite(id)
+    toggleCalcHistoryFavorite(id, items => assertBetaNewPinAllowed(items, testFree))
       .then((next) => {
         setHistoryItems(next);
         Haptics.selectionAsync().catch(() => {});
       })
-      .catch(() => setHistoryError("Couldn't change saved status. Please try again."));
+      .catch((error: unknown) => {
+        if (error instanceof BetaUsageLimitError) {
+          setIsHistoryOpen(false);
+          beta.requirePro("workpad", "/workpad");
+        } else setHistoryError("Couldn't change saved status. Please try again.");
+      });
   }
 
   function onSelectHistoryItem(item: CalcHistoryItem) {
@@ -555,8 +569,11 @@ export default function WorkpadScreen() {
       return;
     }
 
+    endEquationEdit();
+    setIsFracOpen(false);
     skipNextHistorySaveRef.current = true;
     lastSavedHistoryIdRef.current = item.id;
+    setPendingUnit(null);
     setRecalledPrecision(item.precision ?? null);
     setCopyLabel("Copy answer");
     setCleanedExpression(item.cleanedExpression ?? item.expression);
@@ -598,10 +615,56 @@ export default function WorkpadScreen() {
     Haptics.selectionAsync().catch(() => {});
   }
 
-  function onSubmitSmartInput(value: string): string | null {
+  function updateEquationEdit(next: EquationEdit | null) {
+    // Keep the next key independent of React render timing during rapid entry.
+    equationEditRef.current = next;
+    setEquationEdit(next);
+  }
+
+  function beginEquationEdit() {
+    if (equationEditRef.current) return;
+    // Do not send an end-of-text selection back on focus: the native tap is
+    // still choosing its caret. Adopt that position in onSelectionChange.
+    equationEditRef.current = { text: expression, selection: { start: expression.length, end: expression.length } };
+  }
+
+  function selectEquation(selection: EquationSelection) {
+    const current = equationEditRef.current;
+    if (!current) return;
+    const next = clampSelection(current.text, selection);
+    if (next.start === current.selection.start && next.end === current.selection.end) return;
+    updateEquationEdit({ ...current, selection: next });
+  }
+
+  function changeEquation(next: EquationEdit) {
+    updateEquationEdit(next);
+    setState(createInitialCalcState());
+    setCleanedExpression("");
+    setRecalledPrecision(null);
+    setCopyLabel("Copy answer");
+  }
+
+  function changeEquationText(text: string) {
+    const previous = equationEditRef.current;
+    const caret = previous ? previous.selection.start + text.length - previous.text.length
+      + previous.selection.end - previous.selection.start : text.length;
+    changeEquation({ text, selection: clampSelection(text, { start: caret, end: caret }) });
+  }
+
+  function endEquationEdit() {
+    equationInputRef.current?.blur();
+    updateEquationEdit(null);
+  }
+
+  function calculateEditedEquation() {
+    const value = equationEditRef.current?.text ?? expression;
     const parsed = parseSmartExpression(value);
 
-    if (!parsed.ok) return parsed.error;
+    if (!parsed.ok) {
+      setState(prev => ({ ...prev, error: parsed.error }));
+      return;
+    }
+    endEquationEdit();
     setRecalledPrecision(null);
     setCopyLabel("Copy answer");
 
@@ -614,12 +677,12 @@ export default function WorkpadScreen() {
       error: null,
     });
     setCleanedExpression(parsed.cleaned);
-    setSelectedResultKey(inferPreferredResultFormat(value, parsed.result.kind));
-    setIsSmartInputOpen(false);
+    setSelectedResultKey(parsed.result.kind === "measure" && pendingUnit
+      ? pendingUnit : inferPreferredResultFormat(value, parsed.result.kind));
+    setPendingUnit(null);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
       () => {},
     );
-    return null;
   }
 
   function updatePrecision(next: Precision) {
@@ -638,7 +701,9 @@ export default function WorkpadScreen() {
     )
       ? cleanedExpression.trim()
       : "";
-  const showUnitToggle = shouldOfferUnitToggle(result);
+  const outputUnit = hasResult ? selectedResultKey
+    : pendingUnit ?? inferPreferredResultFormat(expression, "measure");
+  const showUnitToggle = !hasResult || shouldOfferUnitToggle(result);
   const roundingNotice = useMemo(() => {
     if (
       !hasResult ||
@@ -663,45 +728,20 @@ export default function WorkpadScreen() {
 
   return (
     <SafeAreaView edges={["top", "bottom"]} style={styles.safe}>
-      <View style={styles.headerRow}>
-        <BackButton accessibilityLabel="Return to toolbox home"
+      <ScreenHeader>
+        <BackButton accessibilityLabel={t("Return to toolbox home")}
           onPress={() => {
             Haptics.selectionAsync().catch(() => {});
-            router.replace("/");
+            returnHome();
           }} />
 
-        <Text style={styles.title}>Workpad</Text>
+        <ScreenTitle>{t("Workpad")}</ScreenTitle>
 
-        <Pressable
-          accessibilityLabel="Open calculation history"
-          accessibilityRole="button"
-          onPress={() => setIsHistoryOpen(true)}
-          style={({ pressed }) => [
-            styles.historyButton,
-            pressed && styles.pressed,
-          ]}
-        >
-          <HistoryIcon />
-        </Pressable>
+        <IconButton icon="history" label={t("Open calculation history")} onPress={() => setIsHistoryOpen(true)} />
+      </ScreenHeader>
 
-        <Pressable
-          accessibilityHint="Changes measurement precision and rounding"
-          accessibilityLabel="Open Workpad settings"
-          accessibilityRole="button"
-          onPress={() => {
-            Haptics.selectionAsync().catch(() => {});
-            setIsSettingsOpen(true);
-          }}
-          style={({ pressed }) => [
-            styles.settingsButton,
-            pressed && styles.pressed,
-          ]}
-        >
-          <Text style={styles.settingsButtonText}>⚙︎</Text>
-        </Pressable>
-      </View>
-
-      <ScrollView
+      <StorageStatus state={stored} onRetry={stored.retry} label={t("Workpad settings")} />
+      {stored.ready && <ScrollView
         bounces={false}
         contentContainerStyle={[
           styles.container,
@@ -711,6 +751,7 @@ export default function WorkpadScreen() {
         showsVerticalScrollIndicator={false}
       >
         <CalcDisplay
+          precision={displayPrecision}
           compact={isCompact}
           copyLabel={copyLabel}
           error={state.error}
@@ -718,17 +759,22 @@ export default function WorkpadScreen() {
           hasResult={hasResult}
           interpretation={interpretation}
           onCopy={onCopyPrimary}
-          onOpenSmartInput={() => setIsSmartInputOpen(true)}
-          onToggleUnit={onToggleResultUnit}
+          inputRef={equationInputRef}
+          selection={equationEdit?.selection}
+          onBeginEdit={beginEquationEdit}
+          onSelectionChange={selectEquation}
+          onChangeText={changeEquationText}
+          onSubmitEdit={calculateEditedEquation}
+          displayHeight={displayHeight}
+          onSelectUnit={chooseUnit}
+          onOpenSettings={() => {
+            Haptics.selectionAsync().catch(() => {});
+            setIsSettingsOpen(true);
+          }}
           primary={primary}
           roundingNotice={roundingNotice}
           showUnitToggle={showUnitToggle}
-          unitToggleLabel={
-            selectedResultKey === "ft-in" ||
-            selectedResultKey === "decimal-ft"
-              ? "in"
-              : "ft/in"
-          }
+          selectedUnit={outputUnit === "ft-in" || outputUnit === "decimal-ft" ? "ft-in" : "rounded-in"}
         />
 
         <CalcKeypad
@@ -738,9 +784,10 @@ export default function WorkpadScreen() {
           onKeyPress={onKeyPress}
           onPickFraction={onPickFraction}
         />
-      </ScrollView>
+      </ScrollView>}
 
       <HistoryDrawer
+        pinLimitReached={betaPinRequiresPro(historyItems, testFree)}
         undoCount={removedHistory.length}
         onUndo={onUndoHistory}
         error={historyError}
@@ -752,14 +799,6 @@ export default function WorkpadScreen() {
         onSelectItem={onSelectHistoryItem}
         onToggleFavorite={onToggleHistoryFavorite}
       />
-
-      {isSmartInputOpen && (
-        <SmartInputSheet
-          initialValue={expression}
-          onClose={() => setIsSmartInputOpen(false)}
-          onSubmit={onSubmitSmartInput}
-        />
-      )}
 
       <WorkpadSettingsSheet
         onChangePrecision={updatePrecision}

@@ -1,9 +1,11 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import { retainHistory, restoreHistory, type CalcHistoryItem } from "../calc/historyModel";
+import AsyncStorage from "./appStorage";
+import { isStoragePreparing, registerStorageParticipant } from "./maintenance";
+import { retainHistory, restoreHistory, toggleHistoryPin, type CalcHistoryItem } from "../calc/historyModel";
 export type { CalcHistoryItem, CalcHistoryResultKind } from "../calc/historyModel";
 
 const CALC_HISTORY_KEY = "electrician-toolbox:calc-history:v1";
 let writes: Promise<unknown> = Promise.resolve();
+registerStorageParticipant({ settle: async () => { await writes; }, reset: () => { writes = Promise.resolve(); } });
 
 async function readHistory(): Promise<CalcHistoryItem[]> {
   const raw = await AsyncStorage.getItem(CALC_HISTORY_KEY);
@@ -20,9 +22,12 @@ export async function loadCalcHistory(): Promise<CalcHistoryItem[]> {
 
 // Serialize read/modify/write so quick taps cannot overwrite each other's saves.
 function mutateHistory(transform: (items: CalcHistoryItem[]) => CalcHistoryItem[]) {
+  if (isStoragePreparing()) return Promise.reject(new Error("Please finish the backup operation before changing history."));
   const operation = writes.catch(() => {}).then(async () => {
-    const next = transform(await readHistory());
-    await AsyncStorage.setItem(CALC_HISTORY_KEY, JSON.stringify(next));
+    const current = await readHistory();
+    const next = transform(current);
+    // A validator can cancel by returning the original snapshot: no write and no failed storage queue.
+    if (next !== current) await AsyncStorage.setItem(CALC_HISTORY_KEY, JSON.stringify(next));
     return next;
   });
   writes = operation;
@@ -49,9 +54,20 @@ export function restoreCalcHistoryItems(removed: CalcHistoryItem[]) {
   return mutateHistory((items) => restoreHistory(items, removed));
 }
 
-export function toggleCalcHistoryFavorite(id: string) {
-  return mutateHistory((items) => retainHistory(items.map((item) =>
-    item.id === id ? { ...item, isFavorite: !item.isFavorite } : item)));
+export function toggleCalcHistoryFavorite(id: string, beforeNewPin?: (items: readonly CalcHistoryItem[]) => void) {
+  let validationRejected = false;
+  let validationError: unknown;
+  const operation = mutateHistory((items) => {
+    const target = items.find(item => item.id === id);
+    // Validation runs after the queued fresh read; unpinning always bypasses it.
+    if (target && !target.isFavorite && beforeNewPin) {
+      try { beforeNewPin(items); }
+      catch (error) { validationRejected = true; validationError = error; return items; }
+    }
+    return toggleHistoryPin(items, id);
+  });
+  // Report the policy decision to the caller without poisoning backup's successfully settled storage queue.
+  return operation.then(items => { if (validationRejected) throw validationError; return items; });
 }
 
 export function clearCalcHistory() {

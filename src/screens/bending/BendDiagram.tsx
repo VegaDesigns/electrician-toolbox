@@ -1,3 +1,4 @@
+import { useMeasurementI18n } from "./measurementI18n";
 import { ReferenceColors, useAppTheme } from "../../theme";
 import React from "react";
 import { guideGeometry, backPreviewGeometry } from "../../utils/bending/guideGeometry";
@@ -30,6 +31,7 @@ function Label({
   color?: string;
   width?: number;
 }) {
+  const { t } = useMeasurementI18n();
   const { theme: { colors: Colors } } = useAppTheme();
   return (
     <Text
@@ -37,11 +39,11 @@ function Label({
       y={y}
       textAnchor="middle"
       fill={color ?? Colors.textMuted}
-      fontSize={Math.min(17, width / (children.length * 0.56))}
+      fontSize={Math.min(17, width / (t(children).length * 0.56))}
       fontWeight="600"
       fontFamily="Arial"
     >
-      {children}
+      {t(children)}
     </Text>
   );
 }
@@ -57,21 +59,11 @@ function Pipe({ d, ends }: { d: string; ends: End[] }) {
         strokeWidth={24}
         fill="none"
       />
-      {[20, 18, 15, 12, 9, 5, 2].map((width, i) => (
+      {[[20, 0], [18, 18], [15, 16], [12, 14], [9, 12], [5, 10], [2, 7]].map(([width, shade], i) => (
         <Path
           key={width}
           d={d}
-          stroke={
-            [
-              ReferenceColors.color344653,
-              ReferenceColors.color526A7B,
-              ReferenceColors.color718A9B,
-              ReferenceColors.color8DA3B3,
-              ReferenceColors.colorAABDCB,
-              ReferenceColors.colorCBD8E0,
-              ReferenceColors.colorE1E9EE,
-            ][i]
-          }
+          stroke={ReferenceColors.conduitSteel[shade]}
           strokeWidth={width}
           transform={"translate(0 " + -i * 0.65 + ")"}
           fill="none"
@@ -202,6 +194,7 @@ export function BendDiagram({
   flip?: boolean;
   guideLabel?: string;
 }) {
+  const { t } = useMeasurementI18n();
   const { theme: { colors: Colors } } = useAppTheme();
 
   const guideLabel = selectedGuideLabel ?? (finished ? "Check" : undefined);
@@ -219,10 +212,10 @@ export function BendDiagram({
     drawing = <>
       <Pipe d={rounded(points)} ends={[{ x: 70, y: 85, vertical: true }, { x: last[0], y: last[1], rotation: -angle * 180 / Math.PI }]} />
       <Dim x1={60} x2={250} y={62} label={f(r.span)} />
-      <Label x={200} y={28} width={340}>{"FROM THE OUTSIDE BACK OF THE FIRST 90"}</Label>
+      <Label x={200} y={28} width={340}>{t("FROM THE OUTSIDE BACK OF THE FIRST 90")}</Label>
       <Line x1={250} x2={250} y1={176} y2={201} stroke={Colors.primary} strokeWidth={3} />
-      <Label x={250} y={226} color={Colors.primary}>{motion[0] < 0.01 ? "★ Star mark" : `${Number((motion[0] * 90).toFixed(1))}° · Star`}</Label>
-      <Label x={102} y={250} width={140}>{"Existing 90°"}</Label>
+      <Label x={250} y={226} color={Colors.primary}>{t(motion[0] < 0.01 ? "★ Star mark" : `${Number((motion[0] * 90).toFixed(1))}° · Star`)}</Label>
+      <Label x={102} y={250} width={140}>{t("Existing 90°")}</Label>
     </>;
   } else if (finished || (formed?.length ?? 0) > 0 || motion.slice(0, r.marks.length).some(v => v > 0.001)) {
     const { points: pts, headings } = guideGeometry(bend, r.angle, motion, motion[r.marks.length]);
@@ -231,8 +224,8 @@ export function BendDiagram({
     const labelXs = r.marks.map((_, i) => 55 + i * 290 / (r.marks.length - 1));
     drawing = <>
       <Label x={200} y={30} color={Colors.primary} width={340}>
-        {guideLabel === "Flip" ? "ROTATE CONDUIT 180°" : selected !== undefined ?
-          `Mark ${selected + 1} · ${guideLabel} · ${r.marks[selected].angle}°` : "CHECK HEIGHT & PARALLEL LEGS"}
+        {t(guideLabel === "Flip" ? "ROTATE CONDUIT 180°" : selected !== undefined ?
+          `Mark ${selected + 1} · ${guideLabel} · ${r.marks[selected].angle}°` : "CHECK HEIGHT & PARALLEL LEGS")}
       </Label>
       <Pipe d={rounded(pts)} ends={[
         { x: first[0], y: first[1], rotation: headings[0] * 180 / Math.PI * Math.cos(Math.PI * motion[r.marks.length]) },
@@ -245,8 +238,8 @@ export function BendDiagram({
           {Number((mark.angle * motion[i]).toFixed(1)) + "°"}
         </Label>}
       </G>)}
-      {guideLabel === "Flip" && <Label x={200} y={270} color={Colors.primary} width={340}>{"↻ 180° · Keep both bends in one plane"}</Label>}
-      {guideLabel === "Check" && <Label x={200} y={282} color={Colors.primary} width={330}>{bend === "rolling" ? `Rise ${f(r.height)} · Sideways ${f(r.roll)}` : `Finished height ${f(r.height)}`}</Label>}
+      {guideLabel === "Flip" && <Label x={200} y={270} color={Colors.primary} width={340}>{t("↻ 180° · Keep both bends in one plane")}</Label>}
+      {guideLabel === "Check" && <Label x={200} y={282} color={Colors.primary} width={330}>{t(bend === "rolling" ? `Rise ${f(r.height)} · Sideways ${f(r.roll)}` : `Finished height ${f(r.height)}`)}</Label>}
     </>;
   } else if (!finished) {
     const straight = guideGeometry(bend, r.angle, r.marks.map(() => 0)).points;
@@ -294,11 +287,11 @@ export function BendDiagram({
             />
             <Line x1={x} y1={165} x2={labelXs[i]} y2={182} stroke={Colors.borderStrong} />
             <Label x={labelXs[i]} y={199} color={color(i)} width={76}>
-              {bend === "saddle3"
+              {t(bend === "saddle3"
                 ? i === 1
                   ? "Center"
                   : "Return"
-                : "Mark " + (i + 1)}
+                : "Mark " + (i + 1))}
             </Label>
             <Label x={labelXs[i]} y={222} width={76}>
               {r.marks[i].angle + "°"}
@@ -320,27 +313,27 @@ export function BendDiagram({
   return (
     <Svg
       width="100%"
-      height={280}
+      height={260}
       viewBox="0 0 400 290"
       accessibilityLabel={
-        (selectedGuideLabel ? `Guide: ${selectedGuideLabel}` : finished ? "Finished shape" : "Marking layout") +
+        t(selectedGuideLabel ? `Guide: ${selectedGuideLabel}` : finished ? "Finished shape" : "Marking layout") +
         ": " +
-        r.label +
+        t(r.label) +
         " " +
         f(r.value) +
         ". " +
-        r.marks.map((m, i) => "Mark " + (i + 1) + (m.label === "Mark " + (i + 1) ? "" : ", " + m.label) + ", " + m.angle + " degrees").join(". ")
+        r.marks.map((m, i) => t("Mark " + (i + 1)) + (m.label === "Mark " + (i + 1) ? "" : ", " + t(m.label)) + ", " + t(m.angle + " degrees")).join(". ")
       }
     >
       <Defs>
         <LinearGradient id="bend-floor" x1="0" y1="0" x2="1" y2="1">
-          <Stop offset="0" stopColor={Colors.diagramBackground} />
-          <Stop offset="1" stopColor={Colors.surface2} />
+          <Stop offset="0" stopColor={Colors.bg} />
+          <Stop offset="1" stopColor={Colors.surface} />
         </LinearGradient>
         <LinearGradient id="bend-rim" x1="0" y1="0" x2="1" y2="1">
-          <Stop offset="0" stopColor={ReferenceColors.colorF1F4F5} />
-          <Stop offset="0.45" stopColor={ReferenceColors.color8799A7} />
-          <Stop offset="1" stopColor={ReferenceColors.color354552} />
+          <Stop offset="0" stopColor={ReferenceColors.conduitSteel[7]} />
+          <Stop offset="0.45" stopColor={ReferenceColors.conduitSteel[10]} />
+          <Stop offset="1" stopColor={ReferenceColors.conduitSteel[16]} />
         </LinearGradient>
       </Defs>
       <Rect width={400} height={290} rx={14} fill="url(#bend-floor)" />
@@ -351,8 +344,8 @@ export function BendDiagram({
           x2={x}
           y1={15}
           y2={275}
-          stroke={Colors.diagramGrid}
-          strokeOpacity={0.035}
+          stroke={Colors.textMuted}
+          strokeOpacity={0.09}
         />
       ))}
       {[35, 85, 135, 185, 235, 285].map((y) => (
@@ -362,8 +355,8 @@ export function BendDiagram({
           x2={385}
           y1={y}
           y2={y}
-          stroke={Colors.diagramGrid}
-          strokeOpacity={0.035}
+          stroke={Colors.textMuted}
+          strokeOpacity={0.09}
         />
       ))}
       {drawing}

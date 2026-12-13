@@ -13,10 +13,29 @@
     },
     "production": {
       "autoIncrement": true,
-      "channel": "production"
+      "channel": "production",
+      "env": {
+        "EXPO_PUBLIC_WIRIQ_FIELD_TEST": "0"
+      }
+    },
+    "fieldtest": {
+      "extends": "production",
+      "distribution": "store",
+      "channel": "fieldtest",
+      "env": {
+        "EXPO_PUBLIC_WIRIQ_FIELD_TEST": "1"
+      },
+      "ios": {
+        "image": "macos-tahoe-26.5-xcode-26.6"
+      }
     }
   },
   "submit": {
-    "production": {}
+    "production": {},
+    "fieldtest": {
+      "ios": {
+        "ascAppId": "6817173668"
+      }
+    }
   }
 }

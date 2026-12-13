@@ -97,6 +97,15 @@ export function inches(n: number, precision: Precision = 16): string {
 }
 export const isRounded = (n: number, precision: Precision) =>
   Math.abs(n - Math.round(n * precision) / precision) > 1e-7;
+
+// Tape precision governs the output. Never make two different entered values
+// look identical just because they would round to the same tape mark.
+export function inputInches(raw: string, precision: Precision): string {
+  const value = parseInches(raw);
+  if (value === null) return "—";
+  if (Number.isInteger(value * precision)) return inches(value, precision);
+  return `${raw.replace(/[″"]/g, "").trim()}″`;
+}
 const multiplier: Record<Angle, number> = {
   10: 6,
   22.5: 2.6,

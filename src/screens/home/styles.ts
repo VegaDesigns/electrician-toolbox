@@ -1,220 +1,55 @@
-import { Space, Layout , Radius, FontSize, Fonts } from "../../theme/tokens";
-import { defineStyles } from "../../theme";
-import { ReferenceColors } from "../../theme/color";
-
-export const useStyles = defineStyles(({ colors: Colors }) => ({
-  menu: { width: 48, height: 48, borderRadius: Radius.round, alignItems: "center", justifyContent: "center", gap: 5, backgroundColor: Colors.surface2 },
-  menuLine: { width: 20, height: 2, borderRadius: 1, backgroundColor: Colors.text },
-  safe: {
-    backgroundColor: Colors.bg,
-    flex: 1,
-  },
-
-  container: {
-    alignSelf: "center",
-    flexGrow: 1,
-    maxWidth: Layout.contentWidth,
-    paddingBottom: 22,
-    paddingHorizontal: Space.md,
-    paddingTop: Space.sm,
-    width: "100%",
-  },
-
-  header: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: Space.sm,
-    marginBottom: 28,
-  },
-
-  brandMark: {
-    alignItems: "center",
-    backgroundColor: Colors.action,
-    borderColor: Colors.primary,
-    borderRadius: Radius.card,
-    borderWidth: 1,
-    height: 50,
-    justifyContent: "center",
-    width: 50,
-
-  },
-
-  brandMarkText: {
-    color: Colors.inverseText,
-    fontSize: FontSize.heading,
-    fontWeight: "500",
-    lineHeight: 33,
-  },
-
-  headerCopy: {
-    flex: 1,
-    gap: 3,
-  },
-
-  brandName: {
-    color: Colors.textMuted,
-    fontSize: FontSize.caption,
-    fontWeight: "500",
-    letterSpacing: 1.1,
-  },
-
-  headline: { fontFamily: Fonts.heading,
-    color: Colors.text,
-    fontSize: FontSize.title,
-    fontWeight: "500",
-    letterSpacing: 0.1,
-  },
-
-  sectionLabel: {
-    color: Colors.textSubtle,
-    fontSize: FontSize.caption,
-    fontWeight: "500",
-    letterSpacing: 1.25,
-    marginBottom: 10,
-    marginLeft: 2,
-  },
-
-  toolGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: Space.sm,
-  },
-
-  toolTile: {
-    aspectRatio: 1,
-    backgroundColor: Colors.surface,
-    borderColor: Colors.border,
-    borderRadius: Radius.large,
-    borderWidth: 1,
-    flexBasis: "47%",
-    flexGrow: 1,
-    maxWidth: "48.5%",
-    overflow: "hidden",
-    padding: 15,
-
-  },
-
-toolTileBlue: {
-    borderBottomColor: Colors.borderStrong,
-  },
-
-toolTopRow: {
-    alignItems: "flex-start",
-    flexDirection: "row",
-    justifyContent: "space-between",
-  },
-
-  toolIcon: {
-    alignItems: "center",
-    backgroundColor: Colors.primarySoft,
-    borderColor: Colors.border,
-    borderRadius: Radius.control,
-    borderWidth: 1,
-    flexDirection: "row",
-    height: 44,
-    justifyContent: "center",
-    width: 44,
-
-  },
-
-  toolIconBlue: {
-    backgroundColor: Colors.surface3,
-  },
-
-  toolIconPhase: {
-    backgroundColor: Colors.surface2,
-    gap: 3,
-    paddingHorizontal: 6,
-    width: 53,
-  },
-
-  toolIconText: {
-    color: Colors.primary,
-    fontSize: FontSize.heading,
-    fontWeight: "500",
-    lineHeight: 30,
-  },
-
-  toolIconTextBlue: {
-    color: Colors.primary,
-  },
-
-  phaseDot: {
-    borderColor: Colors.border,
-    borderRadius: Radius.small,
-    borderWidth: 1,
-    height: 13,
-    width: 13,
-  },
-
-  phaseBlack: {
-    backgroundColor: ReferenceColors.color14171A,
-  },
-
-  phaseRed: {
-    backgroundColor: ReferenceColors.colorD94A43,
-  },
-
-  phaseBlue: {
-    backgroundColor: ReferenceColors.color3277D5,
-  },
-
-  openArrow: {
-    color: Colors.textSubtle,
-    fontSize: FontSize.section,
-    fontWeight: "500",
-  },
-
-  toolCopy: {
-    gap: Space.xxs,
-    marginTop: "auto",
-  },
-
-  statusText: {
-    color: Colors.primary,
-    fontSize: FontSize.caption,
-    fontWeight: "500",
-    letterSpacing: 0.8,
-  },
-
-  toolTitle: { fontFamily: Fonts.heading,
-    color: Colors.text,
-    fontSize: FontSize.section,
-    fontWeight: "500",
-    letterSpacing: 0.1,
-  },
-
-  toolSubtitle: {
-    color: Colors.textMuted,
-    fontSize: FontSize.caption,
-    lineHeight: 15,
-  },
-
-  pressed: {
-    opacity: 0.8,
-    transform: [{ scale: 0.975 }],
-
-  },
-
-  footer: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 7,
-    marginTop: "auto",
-    paddingTop: 22,
-  },
-
-  offlineDot: {
-    backgroundColor: Colors.action,
-    borderRadius: 4,
-    height: 6,
-    width: 6,
-  },
-
-  footerText: {
-    color: Colors.textSubtle,
-    fontSize: FontSize.caption,
-    fontWeight: "500",
-    letterSpacing: 0.9,
-  },
+import { defineStyles, Fonts, Layout, Radius } from "../../theme";
+export const useStyles = defineStyles(({ colors: c, mode }) => ({
+  safe: { backgroundColor: c.bg, flex: 1 },
+  wrap: { width: "100%", maxWidth: Layout.contentWidth, alignSelf: "center", paddingHorizontal: 16 },
+  library: { paddingBottom: 28, gap: 12 },
+  libraryWide: { maxWidth: 1040, paddingHorizontal: 32 },
+  grow: { flex: 1, minWidth: 0 },
+  row: { flexDirection: "row", gap: 10, alignItems: "center" },
+  gap: { gap: 10 },
+  nav: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginRight: -6 },
+  brandRow: { flexDirection: "row", alignItems: "center", gap: 7 },
+  brand: { color: c.text, fontFamily: Fonts.heading, fontSize: 31, fontWeight: "700", letterSpacing: -1.65 },
+  slash: { width: 5, height: 21, backgroundColor: c.primary, transform: [{ skewX: "-21deg" }], marginTop: 3 },
+  titleBar: { flexDirection: "row", alignItems: "center", minHeight: 48, gap: 8, justifyContent: "space-between" },
+  title: { fontFamily: Fonts.heading, color: c.text, fontWeight: "700", letterSpacing: -1.05, fontSize: 28, flexShrink: 1 },
+  subtitle: { color: c.text, fontWeight: "600", fontSize: 17, letterSpacing: -.45 },
+  smallTitle: { fontSize: 24 },
+  textButton: { minWidth: 48, minHeight: 48, justifyContent: "center", alignItems: "center", paddingHorizontal: 3 },
+  link: { color: c.primary, fontWeight: "600", fontSize: 16 },
+  muted: { color: c.textMuted },
+  navBar: { flexDirection: "row", alignItems: "center", gap: 12 },
+  navButton: { flex: 1, minHeight: 50, alignItems: "center", flexDirection: "row", gap: 13, paddingHorizontal: mode === "dark" ? 6 : 16,
+    backgroundColor: mode === "dark" ? c.bg : c.action, borderRadius: Radius.control },
+  navLabel: { color: mode === "dark" ? c.text : c.inverseText, fontSize: 18, fontWeight: "600", letterSpacing: -.55, flexShrink: 1 },
+  searchButton: { borderRadius: Radius.control, alignItems: "center", justifyContent: "center", width: 52, height: 50,
+    backgroundColor: mode === "dark" ? c.bg : c.surface },
+  tile: { flex: 1, overflow: "hidden", minWidth: 0, borderRadius: Radius.card, borderColor: c.border,
+    borderWidth: 1, backgroundColor: c.surface, boxShadow: [{ offsetX: 0, offsetY: 4, blurRadius: 9, color: c.cardShadow }] },
+  hovered: { borderColor: c.primary },
+  listTile: { flex: 0, flexDirection: "row", alignItems: "center", gap: 14, padding: 12, minHeight: 80 },
+  copy: { gap: 4, alignItems: "flex-start", minWidth: 0 },
+  wideCopy: { maxWidth: "57%" },
+  name: { color: c.text, fontFamily: Fonts.heading, fontWeight: "700", letterSpacing: -.72, fontSize: 20 },
+  smallName: { fontSize: 18, letterSpacing: -.55 },
+  tinyName: { fontSize: 16 },
+  detail: { color: c.text, fontSize: 16, fontWeight: "400", letterSpacing: -.32, maxWidth: "100%" },
+  smallDetail: { fontSize: 14, letterSpacing: -.2 },
+  note: { color: c.textMuted, fontSize: 14, maxWidth: "100%" },
+  track: { width: "42%", maxWidth: 164, height: 5, borderRadius: 4, overflow: "hidden", marginTop: "auto", backgroundColor: c.border },
+  progress: { height: "100%", backgroundColor: c.primary, borderRadius: 4 },
+  switcher: { flexDirection: "row", backgroundColor: c.surface, borderRadius: Radius.control, padding: 3 },
+  switchItem: { flexGrow: 1, alignItems: "center", justifyContent: "center", minHeight: 48, minWidth: 48, borderRadius: 11, paddingHorizontal: 4 },
+  switchText: { color: c.textMuted, fontSize: 14, fontWeight: "600", textAlign: "center" },
+  active: { backgroundColor: c.action },
+  activeText: { color: c.inverseText },
+  field: { paddingLeft: 14, flexDirection: "row", gap: 10, borderRadius: Radius.control, backgroundColor: c.surface, alignItems: "center", paddingRight: 6 },
+  input: { flex: 1, color: c.text, fontSize: 17, minHeight: 50, paddingVertical: 8 },
+  caption: { fontSize: 15, lineHeight: 21, color: c.textMuted },
+  group: { backgroundColor: c.surface, borderRadius: Radius.card, paddingHorizontal: 10 },
+  option: { flexDirection: "row", alignItems: "center", minHeight: 68, gap: 5, borderBottomWidth: 1, borderBottomColor: c.border },
+  choice: { flexDirection: "row", alignItems: "center", minHeight: 64, gap: 12, flex: 1, paddingHorizontal: 3 },
+  done: { alignItems: "center", justifyContent: "center", borderRadius: Radius.control, minHeight: 54, backgroundColor: c.action },
+  warning: { backgroundColor: c.errorSoft, padding: 12, borderRadius: Radius.card },
+  warningText: { color: c.error },
 }));

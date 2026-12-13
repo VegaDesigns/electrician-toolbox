@@ -1,57 +1,43 @@
+import { AppIcon } from "../../components/AppIcon";
+import { useMeasurementI18n } from "./measurementI18n";
+import { MeasurementKeypad } from "./MeasurementKeypad";
+import { IconButton } from "../../components/IconButton";
+import { ScreenHeader, ScreenTitle } from "../../components/ScreenHeader";
+import { returnHome } from "../../utils/navigation";
+import { useStoredValue } from "../../hooks/useStoredValue";
+import { benderPreferences } from "../../state/preferenceStores";
+import { StorageStatus } from "../../components/StorageStatus";
+import { BENDER_SIZES as sizes, type BenderSettings as Settings } from "../../utils/bending/setup";
 import { FeedbackPressable as Pressable } from "../../components/FeedbackPressable";
 import { BackButton } from "../../components/BackButton";
-import { Space } from "../../theme/tokens";
+import { ProBadge } from "../../components/ProBadge";
+import { Space, useAppTheme } from "../../theme";
+import { BendArtwork, BendGlyph } from "./BendArtwork";
 import React, { useEffect, useRef, useState } from "react";
-import { KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, Text, View } from "react-native";
 import {
   SafeAreaView,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Clipboard from "expo-clipboard";
-import { router } from "expo-router";
 import {
   ANGLES,
   BENDS,
   Bend,
   Draft,
   Field,
-  Method,
   Precision,
   calculate,
   inches,
-  initialDraft,
+  inputInches,
   parseInches,
 } from "../../utils/bending/bending";
 import { fitForDraft } from "../../utils/bending/feasibility";
 import { BendPreview } from "./BendPreview";
 import { StubPreview } from "./StubPreview";
 import { useStyles as useS } from "./suiteStyles";
+import { useBetaAccess } from "../../beta";
 
-const KEY = "bending-suite-v1";
-const sizes = [
-  { name: "½″", deduct: 5 },
-  { name: "¾″", deduct: 6 },
-  { name: "1″", deduct: 8 },
-  { name: "1¼″", deduct: 11 },
-];
-type Settings = {
-  size: number;
-  deduction: number;
-  precision: Precision;
-  method: Method;
-};
-const defaults: Settings = {
-  size: 1,
-  deduction: 6,
-  precision: 16,
-  method: "field",
-};
-const newDrafts = () =>
-  Object.fromEntries(BENDS.map((b) => [b.id, initialDraft(b.id)])) as Record<
-    Bend,
-    Draft
-  >;
 function Button({
   label,
   onPress,
@@ -63,17 +49,18 @@ function Button({
   selected?: boolean;
   primary?: boolean;
 }) {
+  const { t } = useMeasurementI18n();
   const s = useS();
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={
-        label === "←"
+        t(label === "←"
           ? "Return to toolbox home"
           : label === "⚙"
             ? "Bender settings"
-            : label
+            : label)
       }
       accessibilityState={{ selected }}
       onPress={onPress}
@@ -85,20 +72,33 @@ function Button({
       ]}
     >
       <Text style={[s.text, selected && s.amber, primary && s.inverse]}>
-        {label}
+        {t(label)}
       </Text>
     </Pressable>
   );
 }
 export default function SuiteScreen() {
+  const beta = useBetaAccess();
+  const { t } = useMeasurementI18n();
   const s = useS();
 
   const insets = useSafeAreaInsets();
-  const [bend, setBend] = useState<Bend>("stub"),
-    [drafts, setDrafts] = useState(newDrafts),
-    [settings, setSettings] = useState(defaults),
-    [ready, setReady] = useState(false),
-    [storageError, setStorageError] = useState("");
+  const { theme: { colors }, reduceMotion } = useAppTheme();
+  const scroll = useRef<ScrollView>(null);
+  const resultTop = useRef(0);
+  function revealGuide(buttonY: number) {
+    // Wait until the step selector replaces the tabs before scrolling.
+    requestAnimationFrame(() => scroll.current?.scrollTo({ y: resultTop.current + buttonY, animated: !reduceMotion }));
+  }
+  const stored = useStoredValue(benderPreferences);
+  const { bend: storedBend, drafts, settings } = stored.value;
+  const bend: Bend = beta.restricted && !beta.isPro && storedBend !== "stub" && storedBend !== "offset" ? "stub" : storedBend;
+  const setBend = (bend: Bend) => {
+    if (bend !== "stub" && bend !== "offset" && !beta.requirePro("Advanced bends", "/bending")) return;
+    void stored.setValue(v => ({ ...v, bend }));
+  };
+  const setSettings = (change: (value: Settings) => Settings) => { void stored.setValue(v => ({ ...v, settings: change(v.settings) })); };
+  const setDrafts = (change: (value: Record<Bend, Draft>) => Record<Bend, Draft>) => { void stored.setValue(v => ({ ...v, drafts: change(v.drafts) })); };
   const [finished, setFinished] = useState(false),
     [sheet, setSheet] = useState<
       "bends" | "settings" | "help" | "input" | null
@@ -109,7 +109,6 @@ export default function SuiteScreen() {
     [feedbackError, setFeedbackError] = useState(""),
     [referenceError, setReferenceError] = useState(""),
     [copied, setCopied] = useState(false);
-  const queue = useRef(Promise.resolve());
   const draft = drafts[bend],
     calc = calculate(
       bend,
@@ -118,81 +117,13 @@ export default function SuiteScreen() {
       settings.method,
       settings.precision,
     ),
-    r = calc.result,
     b = BENDS.find((b) => b.id === bend)!;
-  const fit = r ? fitForDraft(bend, r, draft, settings.size, settings.deduction, settings.method, settings.precision) : null;
+  const fit = calc.result ? fitForDraft(bend, calc.result, draft, settings.size, settings.deduction, settings.method, settings.precision) : null;
   const strongFitWarning = fit?.issues.some(i => i.blocksLayout || i.title === "Likely too tight for the bender" || i.title === "Tight back-to-back bends") ?? false;
   const layoutBlocked = fit?.issues.some(i => i.blocksLayout) ?? false;
+  // Only a displayable result can reach the preview, clipboard or Help steps.
+  const r = layoutBlocked ? undefined : calc.result;
   const f = (n: number) => inches(n, settings.precision);
-  useEffect(() => {
-    let active = true;
-    AsyncStorage.getItem(KEY)
-      .then((raw) => {
-        if (!active || !raw) return;
-        const data = JSON.parse(raw);
-        if (data.settings) {
-          const v = data.settings;
-          setSettings({
-            size:
-              Number.isInteger(v.size) && v.size >= 0 && v.size < 4
-                ? v.size
-                : 1,
-            deduction:
-              typeof v.deduction === "number" &&
-              v.deduction > 0 &&
-              v.deduction <= 48
-                ? v.deduction
-                : 6,
-            precision: [8, 16, 32].includes(v.precision) ? v.precision : 16,
-            method: v.method === "geometry" ? "geometry" : "field",
-          });
-        }
-        if (BENDS.some((b) => b.id === data.bend)) setBend(data.bend);
-        if (data.drafts) {
-          const next = newDrafts();
-          for (const b of BENDS) {
-            const saved = data.drafts[b.id];
-            if (!saved) continue;
-            for (const key of [
-              "height",
-              "roll",
-              "bridge",
-              "span",
-              "location",
-            ] as Field[])
-              if (typeof saved[key] === "string" && saved[key].length < 40)
-                next[b.id][key] = saved[key];
-            if (ANGLES.includes(saved.angle)) next[b.id].angle = saved.angle;
-            if ([45, 60].includes(saved.center))
-              next[b.id].center = saved.center;
-          }
-          setDrafts(next);
-        }
-      })
-      .catch(() => {
-        if (active)
-          setStorageError(
-            "Previous setup could not be restored. Changes will not replace it until you retry.",
-          );
-      })
-      .finally(() => {
-        if (active) setReady(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-  useEffect(() => {
-    if (!ready || storageError) return;
-    const payload = JSON.stringify({ settings, bend, drafts });
-    queue.current = queue.current
-      .then(() => AsyncStorage.setItem(KEY, payload))
-      .catch(() =>
-        setStorageError(
-          "Your setup could not be saved on this device. You can still calculate.",
-        ),
-      );
-  }, [ready, settings, bend, drafts, storageError]);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 2200);
@@ -213,9 +144,9 @@ export default function SuiteScreen() {
     setInputError("");
     setSheet("input");
   }
-  function done() {
-    const n = parseInches(text);
-    if (editing === "location" && !text.trim()) {
+  function done(value: string) {
+    const n = parseInches(value);
+    if (editing === "location" && !value.trim()) {
       update({ location: "" });
       setSheet(null);
       return;
@@ -232,7 +163,7 @@ export default function SuiteScreen() {
       return;
     }
     if (editing === "deduction") applySettings({ deduction: n });
-    else update({ [editing]: text.trim() });
+    else update({ [editing]: value.trim() });
     setSheet(null);
   }
   const labels: Record<Field | "deduction", string> = {
@@ -257,21 +188,22 @@ export default function SuiteScreen() {
       <Pressable
         key={field}
         accessibilityRole="button"
-        accessibilityLabel={`Edit ${labels[field]}`}
-        style={s.inputTile}
+        accessibilityLabel={t(`Edit ${labels[field]}`)}
+        style={({ pressed }) => [s.field, { opacity: pressed ? 0.7 : 1 }]}
         onPress={() => openInput(field)}
       >
-        <Text style={s.muted}>{labels[field]} ↗</Text>
-        <Text style={s.inputValue}>{n === null ? "Set location" : f(n)}</Text>
+        <Text style={s.fieldLabel}>{t(labels[field])}</Text>
+        <Text style={s.fieldValue}>{t(n === null ? "Set location" : inputInches(draft[field], settings.precision))}</Text>
+        <AppIcon name="right" size={17} color={colors.primary} />
       </Pressable>
     );
   }
   async function copy() {
-    if (!r || layoutBlocked) return;
+    if (!r) return;
     setFeedbackError("");
     try {
       await Clipboard.setStringAsync(
-        `${b.title} · ${sizes[settings.size].name} EMT\n${r.label}: ${f(r.value)}\n${r.origin}\n${r.steps.join("\n")}\n${[...r.warnings, ...(fit?.issues.map(i => `${i.title}: ${i.message}`) ?? [])].join("\n")}\n${r.method}. Nearest 1/${settings.precision} inch. Verify with your bender.`,
+        `${t(b.title)} · ${sizes[settings.size].name} EMT\n${t(r.label)}: ${f(r.value)}\n${t(r.origin)}\n${r.steps.map(t).join("\n")}\n${[...r.warnings.map(t), ...(fit?.issues.map(i => `${t(i.title)}: ${t(i.message)}`) ?? [])].join("\n")}\n${t(r.method)}. ${t(`Nearest 1/${settings.precision} inch. Verify with your bender.`)}`,
       );
       setCopied(true);
     } catch {
@@ -286,142 +218,115 @@ export default function SuiteScreen() {
       ),
     );
   }
-  if (!ready)
-    return (
-      <SafeAreaView style={s.safe}>
-        <Text style={[s.muted, { padding: Space.lg }]}>
-          Loading your bender setup…
-        </Text>
-      </SafeAreaView>
-    );
   return (
     <SafeAreaView edges={["top", "bottom"]} style={s.safe}>
-      <View style={s.header}>
-        <BackButton accessibilityLabel="Return to toolbox home"
-          onPress={() => router.replace("/")} />
-        <Pressable accessibilityRole="button" accessibilityLabel={`Change bend from header, currently ${b.title}`}
-          onPress={() => setSheet("bends")} style={[s.grow, { minHeight: 48, justifyContent: "center", gap: 3 }]}>
-          <Text style={s.headerTitle}>Bending Suite</Text>
-          <Text style={s.label}>{b.title} ⌄</Text>
-        </Pressable>
-        <Button label="⚙" onPress={() => setSheet("settings")} />
-      </View>
-      <ScrollView
+      <ScreenHeader>
+        <BackButton accessibilityLabel={t("Return to toolbox home")}
+          onPress={() => returnHome()} />
+        <ScreenTitle>{t("Bending Suite")}</ScreenTitle>
+        <IconButton icon="settings" label={t("Bender settings")} disabled={!stored.ready} onPress={() => setSheet("settings")} />
+      </ScreenHeader>
+      <StorageStatus state={stored} onRetry={stored.retry} label={t("Bender setup")} />
+      {stored.ready && <ScrollView
+        ref={scroll}
         contentContainerStyle={s.body}
         keyboardShouldPersistTaps="handled"
       >
         {feedbackError ? (
           <Text accessibilityRole="alert" style={s.error}>
-            {feedbackError}
+            {t(feedbackError)}
           </Text>
-        ) : null}
-        {storageError ? (
-          <View style={s.card}>
-            <Text style={s.error}>{storageError}</Text>
-            <Button
-              label="Retry saving current setup"
-              onPress={() => setStorageError("")}
-            />
-          </View>
         ) : null}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Change bend type, currently ${b.title}`}
+          accessibilityLabel={t(`Change bend type, currently ${b.title}`)}
+          accessibilityHint={t(b.hint)}
           onPress={() => setSheet("bends")}
-          style={[s.card, s.row]}
+          style={({ pressed }) => [s.row, s.bendChoice, { opacity: pressed ? 0.7 : 1 }]}
         >
-          <Text style={[s.title, s.amber]}>{b.icon}</Text>
-          <View style={s.grow}>
-            <Text style={s.eyebrow}>BEND TYPE</Text>
-            <Text style={s.title}>{b.title}</Text>
-            <Text style={s.muted}>{b.hint}</Text>
-          </View>
-          <Text style={s.changeBend}>Change
-bend ⌄</Text>
+          <Text style={s.bendTitle}>{t(b.title)}</Text>
+          <AppIcon name="down" size={19} color={colors.primary} />
         </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => setSheet("settings")}
-        >
-          <Text style={s.muted}>
-            {sizes[settings.size].name} EMT · Hand bender ⚙
-          </Text>
-        </Pressable>
-        <View style={s.card}>
-          <Text style={s.eyebrow}>YOUR MEASUREMENTS · INCHES</Text>
-          <View style={s.wrap}>
-            {tile(bend === "back" ? "span" : "height")}
-            {bend === "rolling" && tile("roll")}
-            {bend === "saddle4" && tile("bridge")}
-          </View>
+        {r && !strongFitWarning && <BendArtwork bend={bend} size={settings.size} angle={r.angle}
+          rise={bend === "back" ? r.span : bend === "rolling" ? Math.hypot(r.height, r.roll) : r.height}
+          precision={settings.precision} />}
+        <View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${sizes[settings.size].name} ${t("EMT · Hand bender")}`}
+            onPress={() => setSheet("settings")}
+            style={({ pressed }) => [s.field, { opacity: pressed ? 0.7 : 1 }]}
+          >
+            <Text style={s.fieldLabel}>{t("Conduit")}</Text>
+            <Text style={s.fieldValue}>{sizes[settings.size].name} EMT</Text>
+            <AppIcon name="right" size={17} color={colors.primary} />
+          </Pressable>
+          {tile(bend === "back" ? "span" : "height")}
+          {bend === "rolling" && tile("roll")}
+          {bend === "saddle4" && tile("bridge")}
           {bend === "saddle4" && (
-            <Text style={s.muted}>
-              Bridge = distance between marks 2 and 3, not the clear width of
-              the obstacle. Allow room for the bends.
-            </Text>
+            <Text style={[s.muted, s.bridgeHint]}>{t("Bridge = distance between marks 2 and 3, not the clear width of the obstacle. Allow room for the bends.")}</Text>
           )}
           {!["stub", "back"].includes(bend) && (
-            <>
+            <View style={s.angle}>
               <Text style={s.muted}>
-                {bend === "saddle3"
+                {t(bend === "saddle3"
                   ? "Center bend · returns are half this angle"
-                  : "Angle of each bend"}
+                  : "Angle of each bend")}
               </Text>
-              <View style={s.wrap}>
-                {(bend === "saddle3" ? [45, 60] : ANGLES).map((a) => (
-                  <Button
-                    key={a}
-                    label={`${a}°`}
-                    selected={
-                      (bend === "saddle3" ? draft.center : draft.angle) === a
-                    }
-                    onPress={() =>
-                      bend === "saddle3"
-                        ? update({ center: a as 45 | 60 })
-                        : update({ angle: a as Draft["angle"] })
-                    }
-                  />
-                ))}
+              <View style={s.angles}>
+                {(bend === "saddle3" ? [45, 60] : ANGLES).map(a => {
+                  const selected = (bend === "saddle3" ? draft.center : draft.angle) === a;
+                  return <Pressable key={a} accessibilityRole="button" accessibilityLabel={`${a}°`}
+                    accessibilityState={{ selected }}
+                    onPress={() => bend === "saddle3"
+                      ? update({ center: a as 45 | 60 })
+                      : update({ angle: a as Draft["angle"] })}
+                    style={({ pressed }) => [s.angleOption, selected && s.selected, { opacity: pressed ? 0.7 : 1 }]}
+                  >
+                    <Text style={[s.angleValue, selected && s.amber]}>{a}°</Text>
+                  </Pressable>;
+                })}
               </View>
-            </>
+            </View>
           )}
           {!["stub", "back"].includes(bend) && (
             draft.location ? (
               <View style={s.savedLocation}>
                 <Text style={[s.text, s.grow]}>
-                  {`${labels.location}: ${f(parseInches(draft.location) ?? 0)}`}
+                  {t(`${labels.location}: ${inputInches(draft.location, settings.precision)}`)}
                 </Text>
-                <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${labels.location}`}
+                <Pressable accessibilityRole="button" accessibilityLabel={t(`Edit ${labels.location}`)}
                   onPress={() => openInput("location")}
                   style={({ pressed }) => [s.locationEdit, { opacity: pressed ? 0.7 : 1 }]}>
-                  <Text style={s.label}>Edit</Text>
+                  <Text style={s.label}>{t("Edit")}</Text>
                 </Pressable>
               </View>
             ) : (
-              <Pressable accessibilityRole="button" accessibilityLabel={`Add ${labels.location}, optional`}
+              <Pressable accessibilityRole="button" accessibilityLabel={t(`Add ${labels.location}, optional`)}
                 onPress={() => openInput("location")}
                 style={({ pressed }) => [s.locationButton, { opacity: pressed ? 0.7 : 1 }]}>
                 <Text style={s.locationIcon}>＋</Text>
-                <Text style={s.locationText}>{`Add ${bend === "saddle3" ? "obstacle center" : "first mark"}`}</Text>
-                <Text style={s.muted}>optional</Text>
+                <Text style={s.locationText}>{t(`Add ${bend === "saddle3" ? "obstacle center" : "first mark"}`)}</Text>
+                <Text style={s.muted}>{t("optional")}</Text>
               </Pressable>
             )
           )}
         </View>
         {fit && fit.issues.length > 0 && <View style={[s.fitWarning, !strongFitWarning && s.fitReminder]} accessibilityRole="alert">
           {fit.issues.map(issue => <View key={issue.title} style={{ gap: Space.xxs }}>
-            <Text style={s.label}>{issue.title}</Text><Text style={s.fitBody}>{issue.message}</Text>
+            <Text style={s.label}>{t(issue.title)}</Text><Text style={s.fitBody}>{t(issue.message)}</Text>
           </View>)}
-          {strongFitWarning && <Text style={s.muted}>Reference shoe only. Match your actual bender; clearance can require more room.</Text>}
-          {layoutBlocked && <Button label="Change precision" onPress={() => setSheet("settings")} />}
-          {fit.suggestedAngle !== undefined && <Button label={`Try ${fit.suggestedAngle}° · more spacing`}
+          {strongFitWarning && <Text style={s.muted}>{t("Reference shoe only. Match your actual bender; clearance can require more room.")}</Text>}
+          {layoutBlocked && <Button label={t("Change precision")} onPress={() => setSheet("settings")} />}
+          {fit.suggestedAngle !== undefined && <Button label={t(`Try ${fit.suggestedAngle}° · more spacing`)}
             onPress={() => { update({ angle: fit.suggestedAngle! }); setFinished(false); }} />}
           <Pressable accessibilityRole="button" onPress={() => setSheet("help")} style={s.locationEdit}>
-            <Text style={s.label}>How this is checked</Text>
+            <Text style={s.label}>{t("How this is checked")}</Text>
           </Pressable>
         </View>}
-        {!layoutBlocked && <View style={s.card}>
-          {r && !layoutBlocked && bend === "stub" ? (
+        {!layoutBlocked && <View onLayout={e => { resultTop.current = e.nativeEvent.layout.y; }}>
+          {r && bend === "stub" ? (
             <StubPreview
               key={previewKey}
               result={r}
@@ -430,9 +335,10 @@ bend ⌄</Text>
               onFinishedChange={setFinished}
               copied={copied}
               onCopy={copy}
+              onGuideOpen={revealGuide}
               onHelp={() => setSheet("help")}
             />
-          ) : r && !layoutBlocked ? (
+          ) : r ? (
             <BendPreview
               key={previewKey}
               bend={bend as Exclude<Bend, "stub">}
@@ -442,21 +348,22 @@ bend ⌄</Text>
               onFinishedChange={setFinished}
               copied={copied}
               onCopy={copy}
+              onGuideOpen={revealGuide}
               onHelp={() => setSheet("help")}
             />
           ) : (
             <View style={{ minHeight: 280, justifyContent: "center", gap: Space.md }}>
               <Text accessibilityRole="alert" style={s.error}>
-                {calc.error ?? fit?.issues.find(i => i.blocksLayout)?.message}
+                {t(calc.error ?? fit?.issues.find(i => i.blocksLayout)?.message ?? "")}
               </Text>
               <Button
-                label="Bender help and references"
+                label={t("Bender help and references")}
                 onPress={() => setSheet("help")}
               />
             </View>
           )}
         </View>}
-      </ScrollView>
+      </ScrollView>}
       <Modal
         visible={sheet !== null}
         transparent
@@ -479,28 +386,32 @@ bend ⌄</Text>
           >
             <View style={s.row}>
               <Text style={[s.title, s.grow]}>
-                {sheet === "bends"
+                {t(sheet === "bends"
                   ? "Choose a bend"
                   : sheet === "settings"
                     ? "Bender setup"
                     : sheet === "help"
                       ? "Before you bend"
-                      : labels[editing]}
+                      : labels[editing])}
               </Text>
-              <Button
-                label={sheet === "input" ? "Cancel" : "Done"}
-                onPress={() => setSheet(null)}
-              />
+              <Pressable accessibilityRole="button" style={s.locationEdit} onPress={() => setSheet(null)}>
+                <Text style={[s.text, s.amber]}>{t(sheet === "input" ? "Cancel" : "Done")}</Text>
+              </Pressable>
             </View>
             <ScrollView
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={s.sheetBody}
+              contentContainerStyle={[s.sheetBody, sheet === "bends" && s.bendOptions]}
+              showsVerticalScrollIndicator={false}
             >
               {sheet === "bends" &&
-                BENDS.map((item) => (
+                BENDS.map((item) => {
+                  const proChoice = beta.restricted && item.id !== "stub" && item.id !== "offset";
+                  const proLocked = proChoice && !beta.isPro;
+                  return (
                   <Pressable
                     key={item.id}
                     accessibilityRole="button"
+                    accessibilityLabel={`${t(item.title)}${proChoice ? ", Pro" : ""}`}
                     accessibilityState={{ selected: bend === item.id }}
                     onPress={() => {
                       setBend(item.id);
@@ -508,76 +419,55 @@ bend ⌄</Text>
                       setCopied(false);
                       setSheet(null);
                     }}
-                    style={[s.card, s.row, bend === item.id && s.selected]}
+                    style={[s.card, s.row, proLocked && s.proChoiceLocked, bend === item.id && s.selected]}
                   >
-                    <Text style={[s.title, s.amber]}>{item.icon}</Text>
-                    <View style={s.grow}>
-                      <Text style={s.text}>{item.title}</Text>
-                      <Text style={s.muted}>{item.hint}</Text>
+                    <BendGlyph bend={item.id} />
+                    <View style={s.proChoiceCopy}>
+                      <View style={s.proChoiceTitleRow}>
+                        <Text style={[s.text, s.proChoiceTitle]}>{t(item.title)}</Text>
+                        {proChoice ? <ProBadge locked={proLocked} /> : null}
+                      </View>
+                      <Text style={s.muted}>{t(item.hint)}</Text>
                     </View>
                   </Pressable>
-                ))}
+                  );
+                })}
               {sheet === "input" && (
                 <>
-                  <Text style={s.muted}>
-                    Inches only. Decimals and fractions both work: 6.5 or 6 1/2.
-                    {editing === "location"
-                      ? " Leave blank to use relative marks."
-                      : ""}
-                  </Text>
-                  {editing === "location" && (
-                    <Text style={s.muted}>
-                      {bend === "saddle3"
-                        ? "Enter the obstacle center from the pipe end. The center-location correction is included in your marks."
-                        : "This sets absolute marks from the pipe end. Estimated shrink is not automatically added to your first mark."}
-                    </Text>
-                  )}
-                  <TextInput
-                    autoFocus
-                    selectTextOnFocus
-                    accessibilityLabel={labels[editing]}
-                    style={s.input}
-                    value={text}
-                    onChangeText={(v) => {
-                      setText(v);
-                      setInputError("");
-                    }}
-                    keyboardType="numbers-and-punctuation"
-                    returnKeyType="done"
-                    onSubmitEditing={done}
-                    maxLength={24}
+                  <MeasurementKeypad
+                    key={editing}
+                    initialValue={text}
+                    error={inputError}
+                    onChange={() => setInputError("")}
+                    onSubmit={done}
                   />
-                  {inputError ? (
-                    <Text style={s.error}>{inputError}</Text>
-                  ) : null}
-                  <Button label="Enter" onPress={done} primary />
+                  {editing === "location" && <Text style={s.muted}>{t("Clear, then Done to use relative marks.")}{t(bend === "saddle3"
+                      ? " Enter the obstacle center from the pipe end; center-location correction is included."
+                      : " Enter the first mark from the pipe end; shrink is not automatically added.")}
+                  </Text>}
                 </>
               )}
               {sheet === "settings" && (
                 <>
-                  <Text style={s.eyebrow}>EMT · MATCH YOUR ACTUAL SHOE</Text>
+                  <Text style={s.eyebrow}>{t("EMT · MATCH YOUR ACTUAL SHOE")}</Text>
                   <View style={s.wrap}>
                     {sizes.map((v, i) => (
                       <Button
                         key={i}
                         label={v.name}
                         selected={settings.size === i}
-                        onPress={() =>
-                          applySettings({ size: i, deduction: v.deduct })
-                        }
+                        onPress={() => {
+                          if (settings.size !== i) applySettings({ size: i, deduction: v.deduct });
+                        }}
                       />
                     ))}
                   </View>
-                  <Text style={s.muted}>
-                    Common hand-bender starting values for EMT. Match the
-                    deduction stamped on your shoe; it can vary by model. For
-                    1¼″ EMT, tools may specify 11″ or 12″—check yours.
-                  </Text>
+                  <Text style={s.muted}>{t("Common hand-bender starting values for EMT. Match the deduction stamped on your shoe; it can vary by model. For 1¼″ EMT, tools may specify 11″ or 12″—check yours.")}</Text>
                   <Button
-                    label={`90° deduction: ${f(settings.deduction)} · Change`}
+                    label={t(`90° deduction: ${inputInches(String(settings.deduction), settings.precision)} · Change`)}
                     onPress={() => openInput("deduction")}
                   />
-                  <Text style={s.eyebrow}>TAPE-MEASURE PRECISION</Text>
+                  <Text style={s.eyebrow}>{t("TAPE-MEASURE PRECISION")}</Text>
                   <View style={s.wrap}>
                     {([8, 16, 32] as Precision[]).map((p) => (
                       <Button
@@ -590,117 +480,89 @@ bend ⌄</Text>
                       />
                     ))}
                   </View>
-                  <Text style={s.eyebrow}>OFFSET CALCULATION</Text>
+                  <Text style={s.eyebrow}>{t("OFFSET CALCULATION")}</Text>
                   <Button
-                    label="Hand-bender multipliers"
+                    label={t("Hand-bender multipliers")}
                     selected={settings.method === "field"}
                     onPress={() =>
                       applySettings({ method: "field" })
                     }
                   />
                   <Button
-                    label="Ideal geometry · advanced"
+                    label={t("Ideal geometry · advanced")}
                     selected={settings.method === "geometry"}
                     onPress={() =>
                       applySettings({ method: "geometry" })
                     }
                   />
-                  <Text style={s.muted}>
-                    Field mode uses common rounded multipliers (30° × 2).
-                    Geometry uses 1/sin(angle), not a calibrated shoe model.
-                    Three-point saddles always use their separate field method.
-                  </Text>
+                  <Text style={s.muted}>{t("Field mode uses common rounded multipliers (30° × 2). Geometry uses 1/sin(angle), not a calibrated shoe model. Three-point saddles always use their separate field method.")}</Text>
                 </>
               )}
               {sheet === "help" && (
                 <>
                   {referenceError ? (
                     <Text accessibilityRole="alert" style={s.error}>
-                      {referenceError}
+                      {t(referenceError)}
                     </Text>
                   ) : null}
                   {fit && <View style={{ gap: Space.xs }}>
-                    <Text style={s.eyebrow}>BENDER FIT CHECK</Text>
-                    <Text style={s.muted}>Checks use an illustrative {f(fit.referenceRadius)} centerline radius from the Greenlee Site-Rite manual for this EMT size. This is not your identified shoe. Two equal round bends need at least 2 × radius × (1 − cos(angle)) of height before any straight section fits between them. The app compares height to that geometric bound, not the multiplier mark distance to an arc length.</Text>
-                    <Text style={s.muted}>A warning is not a universal rejection. No warning is not a guarantee: hook engagement, bend radius, springback, pipe length and obstacle clearance still require your actual tool. Close marks under 4″ and tip marks under 1″ trigger conservative reminders, not manufacturer minimums. Numeric layouts that round to zero or merge marks are withheld.</Text>
+                    <Text style={s.eyebrow}>{t("BENDER FIT CHECK")}</Text>
+                    <Text style={s.muted}>{t(`Checks use an illustrative ${f(fit.referenceRadius)} centerline radius from the Greenlee Site-Rite manual for this EMT size. This is not your identified shoe. Two equal round bends need at least 2 × radius × (1 − cos(angle)) of height before any straight section fits between them. The app compares height to that geometric bound, not the multiplier mark distance to an arc length.`)}</Text>
+                    <Text style={s.muted}>{t("A warning is not a universal rejection. No warning is not a guarantee: hook engagement, bend radius, springback, pipe length and obstacle clearance still require your actual tool. Close marks under 4″ and tip marks under 1″ trigger conservative reminders, not manufacturer minimums. Numeric layouts that round to zero or merge marks are withheld.")}</Text>
                   </View>}
                   {r && (
                     <>
                       <Text style={s.eyebrow}>
-                        {b.title.toUpperCase()} · AT THE BENDER
-                      </Text>
+                        {t(`${b.title} · AT THE BENDER`).toUpperCase()}</Text>
                       {r.steps.map((step, i) => (
                         <Text
                           key={i}
                           style={s.step}
-                        >{`${i + 1}. ${step}`}</Text>
+                        >{t(`${i + 1}. ${step}`)}</Text>
                       ))}
                       {r.warnings.map((warning) => (
                         <Text key={warning} style={s.warning}>
-                          {warning}
+                          {t(warning)}
                         </Text>
                       ))}
                       {!r.relative && (
                         <>
                           <Text style={s.eyebrow}>
-                            {bend === "back"
+                            {t(bend === "back"
                               ? "FROM THE OUTSIDE BACK OF THE FIRST 90"
-                              : "MARKS FROM THE STARTING END"}
+                              : "MARKS FROM THE STARTING END")}
                           </Text>
                           {r.marks.map((mark, i) => (
                             <Text
                               key={i}
                               style={s.step}
-                            >{`${mark.label}: ${f(mark.at)} · ${mark.align} · ${mark.angle}°`}</Text>
+                            >{`${t(mark.label)}: ${f(mark.at)} · ${t(mark.align)} · ${mark.angle}°`}</Text>
                           ))}
                         </>
                       )}
                       <Text style={s.muted}>
-                        {r.method}
-                        {r.factor
+                        {t(r.method)}
+                        {t(r.factor
                           ? ` · multiplier ${Number(r.factor.toFixed(4))}`
-                          : ""}
-                        {`\nUnrounded main value: ${r.value.toFixed(4)} in · Display: nearest 1/${settings.precision}″`}
-                        {r.shrink !== undefined
+                          : "")}
+                        {t(`\nUnrounded main value: ${r.value.toFixed(4)} in · Display: nearest 1/${settings.precision}″`)}
+                        {t(r.shrink !== undefined
                           ? `\nEstimated ${bend === "saddle3" ? "center-location correction" : "shrink"}: ${f(r.shrink)}`
-                          : ""}
-                        {r.rollAngle !== undefined
+                          : "")}
+                        {t(r.rollAngle !== undefined
                           ? `\nRoll plane: ${r.rollAngle.toFixed(1)}° from vertical toward sideways travel`
-                          : ""}
+                          : "")}
                       </Text>
-                      <Text style={s.muted}>
-                        The pipe preview is schematic, not a calibrated shoe
-                        profile or cut-length calculation.
-                      </Text>
+                      <Text style={s.muted}>{t("The pipe preview is schematic, not a calibrated shoe profile or cut-length calculation.")}</Text>
                       <View style={s.divider} />
                     </>
                   )}
-                  <Text style={s.step}>
-                    Arrow: stub mark, offset marks and saddle return marks.
-                    {"\n\n"}Star: back of the second 90, measured from the
-                    outside back of an existing bend.{"\n\n"}Center notch: the
-                    middle saddle bend. Use the notch for your selected center
-                    angle.
-                  </Text>
-                  <Text style={s.step}>
-                    Offsets show spacing—not where the obstacle starts. Place
-                    your first mark for the job. Shrink is an estimate, not a
-                    finished cut length.
-                  </Text>
-                  <Text style={s.step}>
-                    Rolling offsets combine up and sideways travel into one
-                    bending plane. Four-point saddles ask for inner mark
-                    spacing; that is not guaranteed clearance around an
-                    obstacle.
-                  </Text>
-                  <Text style={s.warning}>
-                    Confirm your manufacturer’s instructions. A short stub or
-                    closely spaced marks may not fit the shoe. Practice on
-                    scrap, check the resting angle, and verify dimensions before
-                    installation.
-                  </Text>
+                  <Text style={s.step}>{t("Arrow: stub mark, offset marks and saddle return marks.")}{"\n\n"}{t("Star: back of the second 90, measured from the outside back of an existing bend.")}{"\n\n"}{t("Center notch: the middle saddle bend. Use the notch for your selected center angle.")}</Text>
+                  <Text style={s.step}>{t("Offsets show spacing—not where the obstacle starts. Place your first mark for the job. Shrink is an estimate, not a finished cut length.")}</Text>
+                  <Text style={s.step}>{t("Rolling offsets combine up and sideways travel into one bending plane. Four-point saddles ask for inner mark spacing; that is not guaranteed clearance around an obstacle.")}</Text>
+                  <Text style={s.warning}>{t("Confirm your manufacturer’s instructions. A short stub or closely spaced marks may not fit the shoe. Practice on scrap, check the resting angle, and verify dimensions before installation.")}</Text>
                   <Button
-                    label="Open Gardner Bender hand-bender guide ↗"
+                    label={t("Open Gardner Bender hand-bender guide ↗")}
                     onPress={() => {
                       openGuide(
                         "https://www.gardnerbender.com/-/media/inriver/GAR_BRO_032_1220_Hand%20Bender%20How%20To%20Guide.pdf",
@@ -708,7 +570,7 @@ bend ⌄</Text>
                     }}
                   />
                   <Button
-                    label="Open Greenlee hand-bender guide ↗"
+                    label={t("Open Greenlee hand-bender guide ↗")}
                     onPress={() => {
                       openGuide(
                         "https://cdn.greenlee.com/resources/media?key=1adba548-f1d2-43d2-bf44-fe4b89a8b579&languageCode=en&type=document",
@@ -716,19 +578,14 @@ bend ⌄</Text>
                     }}
                   />
                   <Button
-                    label="Open Klein bending guide ↗"
+                    label={t("Open Klein bending guide ↗")}
                     onPress={() => {
                       openGuide(
                         "https://data.kleintools.com/sites/all/product_assets/documents/instructions/klein/ConduitBenderGuide.pdf",
                       );
                     }}
                   />
-                  <Text style={s.muted}>
-                    Independent field aid. Not affiliated with or endorsed by
-                    any tool manufacturer. Markings and shoe profiles vary;
-                    follow the instructions for your actual tool. Segmented
-                    bends, kicks and powered-bender setups are not included.
-                  </Text>
+                  <Text style={s.muted}>{t("Independent field aid. Not affiliated with or endorsed by any tool manufacturer. Markings and shoe profiles vary; follow the instructions for your actual tool. Segmented bends, kicks and powered-bender setups are not included.")}</Text>
                 </>
               )}
             </ScrollView>

@@ -1,3 +1,4 @@
+import { useMeasurementI18n } from "../../screens/bending/measurementI18n";
 import { FeedbackPressable as Pressable } from "../FeedbackPressable";
 import { Space , Radius, FontSize, Fonts } from "../../theme/tokens";
 import { defineStyles } from "../../theme";
@@ -8,6 +9,7 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import type { CalcHistoryItem } from "../../utils/storage/calcHistory";
 
 type Props = {
+  pinLimitReached?: boolean;
   undoCount: number;
   onUndo: () => void;
   error: string;
@@ -21,6 +23,7 @@ type Props = {
 };
 
 export default function HistoryDrawer({
+  pinLimitReached = false,
   undoCount, onUndo, error,
   visible,
   items,
@@ -30,6 +33,7 @@ export default function HistoryDrawer({
   onSelectItem,
   onToggleFavorite,
 }: Props) {
+  const { t, locale } = useMeasurementI18n();
   const styles = useStyles();
 
   const savedItems = items.filter((item) => item.isFavorite);
@@ -44,7 +48,7 @@ export default function HistoryDrawer({
     return (
       <View key={item.id} style={styles.card}>
         <Pressable
-          accessibilityLabel={`Use calculation ${item.expression}, result ${item.result}`}
+          accessibilityLabel={t(`Use calculation ${item.expression}, result ${item.result}`)}
           accessibilityRole="button"
           onPress={() => onSelectItem(item)}
           style={({ pressed }) => [styles.cardMain, pressed && styles.pressed]}
@@ -58,13 +62,13 @@ export default function HistoryDrawer({
           </Text>
 
           <Text style={styles.timestamp}>
-            {formatHistoryTime(item.createdAt)}
+            {formatHistoryTime(item.createdAt, locale)}
           </Text>
         </Pressable>
 
         <View style={styles.actionsColumn}>
           <Pressable
-            accessibilityLabel={isSaved ? "Remove from saved" : "Save calculation"}
+            accessibilityLabel={t(isSaved ? "Remove from saved" : "Save calculation") + (!isSaved && pinLimitReached ? " · Pro" : "")}
             accessibilityRole="button"
             onPress={() => onToggleFavorite(item.id)}
             style={({ pressed }) => [
@@ -79,13 +83,13 @@ export default function HistoryDrawer({
                 isSaved && styles.favoriteTextActive,
               ]}
             >
-              {isSaved ? "★" : "☆"}
+              {t(isSaved ? "★" : "☆")}{!isSaved && pinLimitReached ? " Pro" : ""}
             </Text>
           </Pressable>
 
           {!isSaved && (
             <Pressable
-              accessibilityLabel={`Delete calculation ${item.expression}`}
+              accessibilityLabel={t(`Delete calculation ${item.expression}`)}
               accessibilityRole="button"
               onPress={() => onDeleteItem(item.id)}
               style={({ pressed }) => [
@@ -93,7 +97,7 @@ export default function HistoryDrawer({
                 pressed && styles.pressed,
               ]}
             >
-              <Text style={styles.deleteText}>Delete</Text>
+              <Text style={styles.deleteText}>{t("Delete")}</Text>
             </Pressable>
           )}
         </View>
@@ -116,29 +120,26 @@ export default function HistoryDrawer({
           <View style={styles.handle} />
 
           <View style={styles.headerRow}>
-            <View>
-              <Text style={styles.title}>History</Text>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.title}>{t("History")}</Text>
               <Text style={styles.subtitle}>
-                {savedItems.length} saved · {recentItems.length} recent
-              </Text>
+                {t(`${savedItems.length} saved · ${recentItems.length} recent`)}</Text>
             </View>
 
             <Pressable
-              accessibilityLabel="Close calculation history"
+              accessibilityLabel={t("Close calculation history")}
               accessibilityRole="button"
               onPress={onClose}
               style={styles.closeButton}
             >
-              <Text style={styles.closeText}>Done</Text>
+              <Text style={styles.closeText}>{t("Done")}</Text>
             </Pressable>
           </View>
 
           {!hasItems ? (
             <View style={styles.emptyBox}>
-              <Text style={styles.emptyTitle}>No history yet</Text>
-              <Text style={styles.emptyText}>
-                Completed calculations will show up here.
-              </Text>
+              <Text style={styles.emptyTitle}>{t("No history yet")}</Text>
+              <Text style={styles.emptyText}>{t("Completed calculations will show up here.")}</Text>
             </View>
           ) : (
             <>
@@ -149,14 +150,14 @@ export default function HistoryDrawer({
               >
                 {savedItems.length > 0 && (
                   <View style={styles.section}>
-                    <Text style={styles.sectionTitle}>Saved</Text>
+                    <Text style={styles.sectionTitle}>{t("Saved")}</Text>
                     {savedItems.map(renderHistoryCard)}
                   </View>
                 )}
 
                 {recentItems.length > 0 && (
                   <View style={styles.section}>
-                    <Text style={styles.sectionTitle}>Recent</Text>
+                    <Text style={styles.sectionTitle}>{t("Recent")}</Text>
                     {recentItems.map(renderHistoryCard)}
                   </View>
                 )}
@@ -164,7 +165,7 @@ export default function HistoryDrawer({
 
               {hasRecentItems && (
                 <Pressable
-                  accessibilityLabel="Clear recent calculation history"
+                  accessibilityLabel={t("Clear recent calculation history")}
                   accessibilityRole="button"
                   onPress={onClear}
                   style={({ pressed }) => [
@@ -172,19 +173,19 @@ export default function HistoryDrawer({
                     pressed && styles.pressed,
                   ]}
                 >
-                  <Text style={styles.clearText}>Clear Recent</Text>
+                  <Text style={styles.clearText}>{t("Clear Recent")}</Text>
                 </Pressable>
               )}
             </>
           )}
-          {error ? <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text> : null}
+          {error ? <Text accessibilityRole="alert" style={styles.errorText}>{t(error)}</Text> : null}
           {undoCount > 0 ? (
             <View style={styles.undoRow}>
               <Text accessibilityLiveRegion="polite" style={styles.undoText}>
-                {undoCount === 1 ? "Calculation removed" : `${undoCount} calculations removed`}
+                {t(undoCount === 1 ? "Calculation removed" : `${undoCount} calculations removed`)}
               </Text>
               <Pressable accessibilityRole="button" onPress={onUndo} style={styles.undoButton}>
-                <Text style={styles.undoAction}>Undo</Text>
+                <Text style={styles.undoAction}>{t("Undo")}</Text>
               </Pressable>
             </View>
           ) : null}
@@ -195,10 +196,10 @@ export default function HistoryDrawer({
   );
 }
 
-function formatHistoryTime(createdAt: number): string {
+function formatHistoryTime(createdAt: number, locale: string): string {
   const date = new Date(createdAt);
 
-  return date.toLocaleString(undefined, {
+  return date.toLocaleString(locale, {
     month: "short",
     day: "numeric",
     hour: "numeric",
@@ -249,8 +250,8 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
 
   title: { fontFamily: Fonts.heading,
     color: Colors.text,
-    fontSize: FontSize.section,
-    fontWeight: "500",
+    fontSize: FontSize.title,
+    fontWeight: "600",
   },
 
   subtitle: {
@@ -261,7 +262,7 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
   },
 
   closeButton: {
-    minHeight: 44,
+    minHeight: 48,
     justifyContent: "center",
     paddingHorizontal: Space.sm,
     paddingVertical: Space.xs,
@@ -273,8 +274,8 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
 
   closeText: {
     color: Colors.inverseText,
-    fontSize: FontSize.caption,
-    fontWeight: "500",
+    fontSize: FontSize.label,
+    fontWeight: "600",
   },
 
   emptyBox: {
@@ -285,7 +286,7 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
   emptyTitle: {
     color: Colors.text,
     fontSize: FontSize.subtitle,
-    fontWeight: "500",
+    fontWeight: "600",
   },
 
   emptyText: {
@@ -313,7 +314,7 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
   sectionTitle: {
     color: Colors.textSubtle,
     fontSize: FontSize.caption,
-    fontWeight: "500",
+    fontWeight: "600",
     textTransform: "uppercase",
     letterSpacing: 0.7,
     marginBottom: 2,
@@ -344,7 +345,7 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
   result: {
     color: Colors.text,
     fontSize: FontSize.title,
-    fontWeight: "500",
+    fontWeight: "600",
     marginTop: 3,
   },
 
@@ -361,7 +362,7 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
   },
 
   favoriteButton: {
-    minHeight: 44,
+    minHeight: 48,
     justifyContent: "center",
     minWidth: 62,
     paddingHorizontal: 10,
@@ -389,7 +390,7 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
   },
 
   deleteButton: {
-    minHeight: 44,
+    minHeight: 48,
     justifyContent: "center",
     paddingHorizontal: 10,
     paddingVertical: Space.xs,
@@ -406,7 +407,7 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
     fontWeight: "500",
   },
 
-  clearButton: {
+  clearButton: { minHeight: 48,
     marginTop: Space.xxs,
     paddingVertical: 13,
     borderRadius: Radius.card,
@@ -429,6 +430,6 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
   errorText: { color: Colors.error, fontSize: FontSize.caption, paddingVertical: Space.xs },
   undoRow: { flexDirection: "row", alignItems: "center", backgroundColor: Colors.primarySoft, borderRadius: Radius.control, paddingLeft: Space.sm, marginTop: Space.xs },
   undoText: { color: Colors.text, fontSize: FontSize.caption, flex: 1 },
-  undoButton: { minHeight: 44, minWidth: 64, alignItems: "center", justifyContent: "center" },
+  undoButton: { minHeight: 48, minWidth: 64, alignItems: "center", justifyContent: "center" },
   undoAction: { color: Colors.primary, fontSize: FontSize.label, fontWeight: "500" },
 }));

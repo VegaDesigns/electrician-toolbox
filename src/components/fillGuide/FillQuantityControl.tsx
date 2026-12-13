@@ -1,9 +1,11 @@
+import { useI18n } from "../../i18n";
+import { SheetHeader } from "../SheetHeader";
 import { FeedbackPressable as Pressable } from "../FeedbackPressable";
-import { Space , Radius, FontSize, Fonts } from "../../theme/tokens";
+import { Space, Radius, FontSize, Layout } from "../../theme/tokens";
 import { defineStyles } from "../../theme";
 import * as Haptics from "expo-haptics";
 import React, { useState } from "react";
-import { Modal, Text, View } from "react-native";
+import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 type Props = {
@@ -22,6 +24,7 @@ export function FillQuantityControl({
   value,
 }: Props) {
   const styles = useStyles();
+  const { t } = useI18n();
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [draft, setDraft] = useState(String(value));
@@ -78,7 +81,7 @@ export function FillQuantityControl({
     <>
       <View style={styles.control}>
         <Pressable
-          accessibilityLabel={`Decrease ${accessibilityLabel}`}
+          accessibilityLabel={t("Decrease {{label}}", { label: accessibilityLabel })}
           accessibilityRole="button"
           disabled={value <= 1}
           onPress={() => step(-1)}
@@ -92,18 +95,18 @@ export function FillQuantityControl({
         </Pressable>
 
         <Pressable
-          accessibilityHint="Opens a number pad for direct entry"
-          accessibilityLabel={`Edit ${accessibilityLabel}, current value ${value}`}
+          accessibilityHint={t("Opens a number pad for direct entry")}
+          accessibilityLabel={t("Edit {{label}}, current value {{value}}", { label: accessibilityLabel, value })}
           accessibilityRole="button"
           onPress={openEditor}
           style={({ pressed }) => [styles.valueButton, pressed && styles.pressed]}
         >
           <Text style={styles.valueText}>{value}</Text>
-          <Text style={styles.valueLabel}>QTY</Text>
+          <Text style={styles.valueLabel}>{t("QTY")}</Text>
         </Pressable>
 
         <Pressable
-          accessibilityLabel={`Increase ${accessibilityLabel}`}
+          accessibilityLabel={t("Increase {{label}}", { label: accessibilityLabel })}
           accessibilityRole="button"
           disabled={value >= 999}
           onPress={() => step(1)}
@@ -113,7 +116,7 @@ export function FillQuantityControl({
             pressed && styles.pressed,
           ]}
         >
-          <Text style={styles.stepText}>＋</Text>
+          <Text style={styles.stepText}>+</Text>
         </Pressable>
       </View>
 
@@ -126,28 +129,15 @@ export function FillQuantityControl({
         <SafeAreaProvider>
           <SafeAreaView edges={["top", "bottom"]} style={styles.modalSafe}>
             <Pressable
-              accessibilityLabel="Cancel quantity entry"
+              accessibilityLabel={t("Cancel quantity entry")}
               accessibilityRole="button"
               onPress={() => setEditorOpen(false)}
               style={styles.scrim} feedback="none"
             />
-            <View style={styles.sheet}>
+            <ScrollView style={styles.sheet} contentContainerStyle={styles.pad} bounces={false}>
               <View style={styles.handle} />
-              <View style={styles.sheetHeader}>
-                <View>
-                  <Text style={styles.eyebrow}>WIRE QUANTITY</Text>
-                  <Text style={styles.title}>How many?</Text>
-                </View>
-                <Pressable
-                  accessibilityLabel="Cancel quantity entry"
-                  accessibilityRole="button"
-                  onPress={() => setEditorOpen(false)}
-                  style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
-                >
-                  <Text style={styles.closeText}>×</Text>
-                </Pressable>
-              </View>
-              <View accessibilityLabel={`${accessibilityLabel}, ${draft || "empty"}`} style={styles.display}>
+              <SheetHeader eyebrow={t("WIRE QUANTITY")} title={t("How many?")} closeLabel={t("Cancel quantity entry")} onClose={() => setEditorOpen(false)} />
+              <View accessibilityLabel={`${accessibilityLabel}, ${draft || t("empty")}`} style={styles.display}>
                 <Text style={[styles.displayValue, !draft && styles.displayEmpty]}>{draft || "—"}</Text>
               </View>
               <View style={styles.keypad}>
@@ -163,12 +153,12 @@ export function FillQuantityControl({
                   </Pressable>
                 ))}
                 <Pressable
-                  accessibilityLabel="Clear quantity"
+                  accessibilityLabel={t("Clear quantity")}
                   accessibilityRole="button"
                   onPress={clearDraft}
                   style={({ pressed }) => [styles.actionKey, pressed && styles.pressed]}
                 >
-                  <Text style={styles.clearKeyText}>Clear</Text>
+                  <Text style={styles.clearKeyText}>{t("Clear")}</Text>
                 </Pressable>
                 <Pressable
                   accessibilityLabel="0"
@@ -179,7 +169,7 @@ export function FillQuantityControl({
                   <Text style={styles.numberKeyText}>0</Text>
                 </Pressable>
                 <Pressable
-                  accessibilityLabel="Backspace"
+                  accessibilityLabel={t("Backspace")}
                   accessibilityRole="button"
                   onPress={backspace}
                   style={({ pressed }) => [styles.actionKey, pressed && styles.pressed]}
@@ -197,10 +187,10 @@ export function FillQuantityControl({
                   pressed && styles.pressed,
                 ]}
               >
-                <Text style={styles.doneText}>Done</Text>
+                <Text style={styles.doneText}>{t("Done")}</Text>
               </Pressable>
-              <Text style={styles.hint}>Enter a number from 1 to 999.</Text>
-            </View>
+              <Text style={styles.hint}>{t("Enter a number from 1 to 999.")}</Text>
+            </ScrollView>
           </SafeAreaView>
         </SafeAreaProvider>
       </Modal>
@@ -208,108 +198,45 @@ export function FillQuantityControl({
   );
 }
 
-const useStyles = defineStyles(({ colors: Colors }) => ({
+const useStyles = defineStyles(({ colors: c }) => ({
   control: {
-    alignItems: "center",
-    backgroundColor: Colors.surface2,
-    borderColor: Colors.border,
-    borderRadius: Radius.control,
-    borderWidth: 1,
-    flexDirection: "row",
-    overflow: "hidden",
+    alignItems: "center", backgroundColor: c.surface, borderColor: c.border,
+    borderRadius: Radius.control, borderWidth: StyleSheet.hairlineWidth,
+    minHeight: 54, flexDirection: "row",
   },
-  stepButton: { alignItems: "center", height: 48, justifyContent: "center", width: 37 },
+  stepButton: { alignItems: "center", minHeight: Layout.touchTarget, justifyContent: "center", width: Layout.touchTarget },
   stepButtonDisabled: { opacity: 0.35 },
-  stepText: { color: Colors.primary, fontSize: FontSize.section, fontWeight: "500" },
-  valueButton: { alignItems: "center", justifyContent: "center", minWidth: 42 },
-  valueText: { color: Colors.text, fontSize: FontSize.subtitle, fontWeight: "500", lineHeight: 20 },
-  valueLabel: { color: Colors.textSubtle, fontSize: FontSize.caption, fontWeight: "500", letterSpacing: 0.7 },
+  stepText: { color: c.primary, fontSize: FontSize.title, fontWeight: "500" },
+  valueButton: { minHeight: Layout.touchTarget, alignItems: "center", justifyContent: "center", minWidth: Layout.touchTarget },
+  valueText: { color: c.text, fontSize: FontSize.section, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  valueLabel: { color: c.textMuted, fontSize: FontSize.caption, fontWeight: "500", letterSpacing: 0.2 },
   modalSafe: { flex: 1, justifyContent: "flex-end" },
-  scrim: {
-    backgroundColor: Colors.overlay,
-    bottom: 0,
-    left: 0,
-    position: "absolute",
-    right: 0,
-    top: 0,
-  },
+  scrim: { backgroundColor: c.overlay, bottom: 0, left: 0, position: "absolute", right: 0, top: 0 },
   sheet: {
-    backgroundColor: Colors.surface,
-    borderColor: Colors.border,
-    borderTopLeftRadius: Radius.sheet,
-    borderTopRightRadius: Radius.sheet,
-    borderWidth: 1,
-    paddingBottom: 22,
-    paddingHorizontal: Space.md,
-
+    flexGrow: 0, width: "100%", alignSelf: "center", maxWidth: Layout.contentWidth, maxHeight: "95%",
+    backgroundColor: c.bg, borderColor: c.border, borderWidth: StyleSheet.hairlineWidth,
+    borderTopLeftRadius: Radius.sheet, borderTopRightRadius: Radius.sheet,
   },
-  handle: {
-    alignSelf: "center",
-    backgroundColor: Colors.borderStrong,
-    borderRadius: 3,
-    height: 4,
-    marginTop: 9,
-    width: 42,
-  },
-  sheetHeader: {
-    alignItems: "center",
-    flexDirection: "row",
-    justifyContent: "space-between",
-    paddingBottom: 14,
-    paddingTop: Space.sm,
-  },
-  eyebrow: { color: Colors.primary, fontSize: FontSize.caption, fontWeight: "500", letterSpacing: 1 },
-  title: { fontFamily: Fonts.heading, color: Colors.text, fontSize: FontSize.section, fontWeight: "500", marginTop: 2 },
-  closeButton: { alignItems: "center", backgroundColor: Colors.surface2, borderRadius: Radius.control, height: 40, justifyContent: "center", width: 40 },
-  closeText: { color: Colors.textMuted, fontSize: FontSize.title, fontWeight: "500", lineHeight: 26 },
-  display: {
-    alignItems: "center",
-    backgroundColor: Colors.bg,
-    borderColor: Colors.primaryMuted,
-    borderRadius: Radius.card,
-    borderWidth: 1,
-    height: 64,
-    justifyContent: "center",
-  },
-  displayValue: { color: Colors.text, fontSize: FontSize.screen, fontWeight: "500" },
-  displayEmpty: { color: Colors.textSubtle },
-  keypad: { flexDirection: "row", flexWrap: "wrap", gap: Space.xs, marginTop: 10 },
+  pad: { paddingBottom: Space.md, paddingHorizontal: Space.md },
+  handle: { alignSelf: "center", backgroundColor: c.borderStrong, borderRadius: 3, height: 4, marginTop: Space.sm, width: 40 },
+  display: { alignItems: "center", minHeight: 68, justifyContent: "center" },
+  displayValue: { color: c.text, fontSize: FontSize.display, letterSpacing: -1.6, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  displayEmpty: { color: c.textMuted },
+  keypad: { flexDirection: "row", flexWrap: "wrap", gap: Space.xs, marginTop: Space.sm },
   numberKey: {
-    alignItems: "center",
-    backgroundColor: Colors.surface2,
-    borderColor: Colors.border,
-    borderRadius: Radius.control,
-    borderWidth: 1,
-    height: 48,
-    justifyContent: "center",
-    width: "31.8%",
-
+    alignItems: "center", backgroundColor: c.key, borderColor: c.border, borderRadius: Radius.card,
+    borderWidth: StyleSheet.hairlineWidth, minHeight: 54, justifyContent: "center", flexGrow: 1, flexBasis: "30%",
   },
   actionKey: {
-    alignItems: "center",
-    backgroundColor: Colors.surface3,
-    borderColor: Colors.borderStrong,
-    borderRadius: Radius.control,
-    borderWidth: 1,
-    height: 48,
-    justifyContent: "center",
-    width: "31.8%",
-
+    alignItems: "center", backgroundColor: c.keyUtility, borderColor: c.border, borderRadius: Radius.card,
+    borderWidth: StyleSheet.hairlineWidth, minHeight: 54, justifyContent: "center", flexGrow: 1, flexBasis: "30%",
   },
-  numberKeyText: { color: Colors.text, fontSize: FontSize.section, fontWeight: "500" },
-  clearKeyText: { color: Colors.error, fontSize: FontSize.caption, fontWeight: "500" },
-  backspaceKeyText: { color: Colors.primary, fontSize: FontSize.section, fontWeight: "500" },
-  doneButton: {
-    alignItems: "center",
-    backgroundColor: Colors.action,
-    borderRadius: Radius.control,
-    justifyContent: "center",
-    marginTop: 10,
-    minHeight: 48,
-
-  },
+  numberKeyText: { color: c.text, fontSize: FontSize.title, fontWeight: "600" },
+  clearKeyText: { color: c.primary, fontSize: FontSize.body, fontWeight: "600" },
+  backspaceKeyText: { color: c.primary, fontSize: FontSize.section, fontWeight: "500" },
+  doneButton: { alignItems: "center", backgroundColor: c.action, borderRadius: Radius.card, justifyContent: "center", marginTop: Space.sm, minHeight: 54 },
   doneButtonDisabled: { opacity: 0.35 },
-  doneText: { color: Colors.inverseText, fontSize: FontSize.caption, fontWeight: "500" },
-  hint: { color: Colors.textMuted, fontSize: FontSize.caption, marginTop: Space.xs, textAlign: "center" },
-  pressed: { opacity: 0.76, transform: [{ scale: 0.985 }],  },
+  doneText: { color: c.inverseText, fontSize: FontSize.body, fontWeight: "600" },
+  hint: { color: c.textMuted, fontSize: FontSize.label, marginTop: Space.xs, textAlign: "center" },
+  pressed: { opacity: 0.76, transform: [{ scale: 0.985 }] },
 }));
