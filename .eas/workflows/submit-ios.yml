@@ -1,0 +1,21 @@
+name: Upload iOS 0.9.5 (16) to TestFlight
+
+# Manual run only. Reuse the signed archive for this specific commit.
+jobs:
+  find_ios:
+    type: get-build
+    params:
+      platform: ios
+      profile: fieldtest
+      distribution: store
+      channel: fieldtest
+      app_identifier: com.brokecoderlabs.electriciantoolbox
+      app_version: '0.9.5'
+      app_build_version: '16'
+      git_commit_hash: '8d168e011f635150fa0e7322de25e42dc8564419'
+  submit_ios:
+    needs: [find_ios]
+    type: submit
+    params:
+      build_id: ${{ needs.find_ios.outputs.build_id }}
+      profile: fieldtest
