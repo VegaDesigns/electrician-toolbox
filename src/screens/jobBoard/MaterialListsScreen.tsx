@@ -25,7 +25,7 @@ import { BackButton } from "../../components/BackButton";
 import { Space, Layout , Radius, FontSize, Fonts } from "../../theme/tokens";
 import { useAppTheme, defineStyles } from "../../theme";
 import React, { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, Share, StyleSheet, Text, View, type ViewStyle } from "react-native";
 import ReanimatedSwipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { useStyles as useFillStyles } from "../conduitFill/styles";
@@ -99,10 +99,15 @@ const BrowserSwipeRow = React.forwardRef<{ close: () => void }, React.ComponentP
   const dragged = useRef(false);
   function close() { setOffset(0); props.onSwipeableClose?.("left" as never); }
   React.useImperativeHandle(ref, () => ({ close }));
+  // This row is web-only. A clean checkout has no generated Expo web style declarations.
+  const swipeStyle: ViewStyle & { touchAction: "pan-y" } = {
+    touchAction: "pan-y",
+    transform: [{ translateX: offset }],
+  };
   return <View style={props.containerStyle}>
     <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, flexDirection: "row" }}>{offset > 0 ? props.renderLeftActions?.({} as never, {} as never, { close } as never) : null}</View>
     <View style={{ position: "absolute", top: 0, bottom: 0, right: 0, flexDirection: "row" }}>{offset < 0 ? props.renderRightActions?.({} as never, {} as never, { close } as never) : null}</View>
-    <View style={{ touchAction: "pan-y", transform: [{ translateX: offset }] }} {...{ onClickCapture: (event: { stopPropagation: () => void; preventDefault: () => void }) => { if (dragged.current) { event.stopPropagation(); event.preventDefault(); dragged.current = false; } } }}
+    <View style={swipeStyle} {...{ onClickCapture: (event: { stopPropagation: () => void; preventDefault: () => void }) => { if (dragged.current) { event.stopPropagation(); event.preventDefault(); dragged.current = false; } } }}
       onPointerDown={(event) => { dragged.current = false; start.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY, offset }; }}
       onPointerMove={(event) => { const point = start.current; if (!point || !props.enabled) return; const dx = event.nativeEvent.pageX - point.x; if (Math.abs(dx) > 18 && Math.abs(dx) > Math.abs(event.nativeEvent.pageY - point.y)) { dragged.current = true; setOffset(Math.max(-104, Math.min(104, point.offset + dx))); } }}
       onPointerUp={(event) => { const point = start.current; start.current = null; if (!point || !props.enabled) return; const dx = event.nativeEvent.pageX - point.x; if (Math.abs(dx) > 18 && Math.abs(dx) > Math.abs(event.nativeEvent.pageY - point.y)) { dragged.current = true; const total = point.offset + dx; setOffset(Math.abs(total) > 45 ? Math.sign(total) * 104 : 0); if (Math.abs(total) > 45) props.onSwipeableWillOpen?.("left" as never); else close(); } }}
