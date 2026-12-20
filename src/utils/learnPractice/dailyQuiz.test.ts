@@ -218,3 +218,101 @@ test("both review and history scores use original question IDs, order and option
   assert.equal(savedQuestions(attempt, [{ ...bank[0], options: bank[0].options.slice(1) }, ...bank.slice(1)]), null);
   assert.equal(savedQuestions({ ...attempt, selection: 99 }, bank), null);
 });
+
+test("two stale controllers cannot replace a Free reservation or rewind an answer", async () => {
+  const disk = memory();
+  const a = createDailyQuizController(disk.storage, day);
+  const b = createDailyQuizController(disk.storage, day);
+  await Promise.all([a.load(), b.load()]);
+  const starts = await Promise.all([a.begin(request("guides")), b.begin(request("bends"))]);
+  assert.deepEqual(starts.map(s => s.status).sort(), ["limit", "started"]);
+  const id = starts[0].attempt!.id;
+  assert.equal(starts[1].attempt!.id, id);
+  await a.saveProgress(id, { answers: [], selection: 0 });
+  await a.saveProgress(id, { answers: [0], selection: null });
+  const saved = disk.raw;
+  assert.equal(await b.saveProgress(id, { answers: [], selection: 1 }), false);
+  assert.equal(disk.raw, saved);
+  assert.deepEqual(b.getSnapshot().state.attempts[0].answers, [0]);
+});
+
+test("independent Pro progress is merged with the latest history before saving", async () => {
+  const disk = memory();
+  const a = createDailyQuizController(disk.storage, day);
+  const b = createDailyQuizController(disk.storage, day);
+  await Promise.all([a.load(), b.load()]);
+  const first = (await a.begin(request("bends", true, true))).attempt!;
+  const second = (await b.begin(request("guides", true, true))).attempt!;
+  assert.notEqual(first.id, second.id);
+  await a.saveProgress(first.id, { answers: [], selection: 0 });
+  await b.saveProgress(second.id, { answers: [], selection: 2 });
+  await a.refreshHistory();
+  assert.deepEqual(a.getSnapshot().state.attempts.map(attempt => attempt.selection), [0, 2]);
+  assert.equal(disk.writes, 4);
+});
+
+test("a malformed sibling update is kept intact until a deliberate reload", async () => {
+  const disk = memory();
+  const store = createDailyQuizController(disk.storage, day);
+  await store.load();
+  const quiz = (await store.begin(request())).attempt!;
+  const saved = disk.raw!;
+  await disk.storage.setItem(DAILY_QUIZ_STORAGE_KEY, "{broken");
+  assert.equal(await store.saveProgress(quiz.id, { answers: [], selection: 1 }), false);
+  assert.equal(store.getSnapshot().error, "load");
+  assert.equal(disk.raw, "{broken");
+  await disk.storage.setItem(DAILY_QUIZ_STORAGE_KEY, saved);
+  await store.refreshHistory();
+  assert.equal(store.getSnapshot().error, "load");
+  await store.retry();
+  assert.equal((await store.begin(request("bends"))).status, "limit");
+});
+
+test("a calendar change during reservation cannot create duplicate Free days", async () => {
+  const today = day();
+  const previous = new Date(2026, 10, 7, 23, 59, 59, 999);
+  for (const ticksBeforeMidnight of [0, 1, 2, 3]) {
+    let ticks = 0;
+    const disk = memory();
+    const store = createDailyQuizController(disk.storage, () => ticks-- > 0 ? previous : today);
+    await store.load();
+    await store.begin(request());
+    ticks = ticksBeforeMidnight;
+    const second = await store.begin(request("guides"));
+    const history = parseDailyQuiz(disk.raw);
+    assert.equal(history.attempts.length, second.status === "started" ? 2 : 1);
+    if (second.status === "started") assert.equal(second.attempt!.dayKey, localQuizDay(previous));
+  }
+});
+
+test("a delayed start respects an access change and cannot consume the other allowance", async () => {
+  const disk = memory();
+  const store = createDailyQuizController(disk.storage, day);
+  await store.load();
+  let authorized = true;
+  const pending = store.begin(request("bends", true), () => authorized);
+  authorized = false;
+  assert.equal((await pending).status, "error");
+  assert.equal(disk.writes, 0);
+  assert.equal((await store.begin(request())).status, "started");
+});
+
+test("changed option counts cannot resume a stale attempt even when IDs match", async () => {
+  const disk = memory();
+  const store = createDailyQuizController(disk.storage, day);
+  await store.load();
+  await store.begin(request());
+  const changed = { ...request(), optionCounts: [2, 3] };
+  assert.equal((await store.begin(changed)).status, "limit");
+  assert.equal(disk.writes, 1);
+});
+
+test("an existing generated ID cannot collide after a clock reset or old migration", async () => {
+  const old = { ...makeQuizAttempt(EMPTY_DAILY_QUIZ, request("guides", true), day()), id: `quiz-${day().getTime()}-1` };
+  const disk = memory(JSON.stringify({ version: 1, attempts: [old] }));
+  const store = createDailyQuizController(disk.storage, day);
+  await store.load();
+  const saved = (await store.begin(request())).attempt!;
+  assert.notEqual(saved.id, old.id);
+  assert.deepEqual(parseDailyQuiz(disk.raw).attempts, [old, saved]);
+});

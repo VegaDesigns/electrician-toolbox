@@ -5,7 +5,6 @@ import React, { useState } from "react";
 import { Text, View } from "react-native";
 import {
   inches,
-  isRounded,
   Precision,
   Result,
 } from "../../utils/bending/bending";
@@ -18,7 +17,7 @@ export function BendPreview({
   bend,
   result,
   precision,
-  finished,
+  finished: finishedView,
   onFinishedChange,
   copied,
   onCopy,
@@ -42,33 +41,30 @@ export function BendPreview({
   const [step, setStep] = useState(0);
   const content = bendPresentation(bend, result, precision);
   const current = content.steps[step];
+  const finished = guided ? current.finished : finishedView;
   const instruction = guided
     ? current.instruction
     : finished
       ? content.finished
       : content.marking;
-  function selectStep(index: number) {
-    setStep(index); onFinishedChange(content.steps[index].finished);
-  }
   return (
     <View>
       <BendSummary title={t(content.summaryLabel)}
-        value={`${isRounded(result.value, precision) ? "≈ " : ""}${inches(result.value, precision)}`}
+        compactTitle={!result.relative && result.tape.marks.length === 2 ? t("Spacing") : undefined}
+        value={content.value}
         copied={copied} onCopy={onCopy} />
-      {!result.relative && bend !== "back" && (
+      {!result.relative && (bend === "saddle3" || bend === "saddle4") && (
         <View style={styles.markList}>
           <Text style={styles.legend}>{t("MARKS FROM TIP")}</Text>
           <View style={styles.markRows}>
-            {result.marks.map((mark, i) => (
+            {content.positions.map((position, i) => (
               <View key={i} style={styles.markPosition}>
                 <Text style={styles.legend}>
                   {t(bend === "saddle3"
                     ? `${i + 1} · ${["Near return", "Center", "Far return"][i]}`
                     : `Mark ${i + 1}`)}
                 </Text>
-                <Text
-                  style={styles.markMeasurement}
-                >{`${isRounded(mark.at, precision) ? "≈ " : ""}${inches(mark.at, precision)}`}</Text>
+                <Text style={styles.markMeasurement}>{position}</Text>
               </View>
             ))}
           </View>
@@ -77,7 +73,7 @@ export function BendPreview({
       <PreviewControls onGuideOpen={onGuideOpen} guided={guided} finished={finished} steps={content.steps.map(s => s.label)} step={step}
         onView={onFinishedChange} onGuide={() => {
           setGuided(!guided); setStep(0); onFinishedChange(false);
-        }} onStep={selectStep} />
+        }} onStep={setStep} />
       <View style={styles.stage}>
         <BendDiagram
           bend={bend}
@@ -85,7 +81,7 @@ export function BendPreview({
           precision={precision}
           finished={finished}
           focusMarks={guided ? current.marks : undefined}
-          formed={guided ? (current.formed ?? []) : undefined}
+          formed={guided ? current.formed : undefined}
           flip={guided && current.flip}
           guideLabel={guided ? current.label : undefined}
         />
@@ -93,7 +89,7 @@ export function BendPreview({
       <View style={styles.caption}>
         <Text style={styles.captionText}>{t(instruction)}</Text>
       </View>
-      {guided && <GuideNavigation step={step} count={content.steps.length} onStep={selectStep} />}
+      {guided && <GuideNavigation step={step} count={content.steps.length} onStep={setStep} />}
       {bend === "rolling" && (
         <Text
           style={[styles.hint, { paddingBottom: 10 }]}

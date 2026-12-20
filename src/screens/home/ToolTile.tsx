@@ -73,7 +73,7 @@ export function ToolTile({ id, info, shape, height, compact, pro, locked, onPres
     accessibilityHint={locked ? t("See what Pro includes") : t("Opens {{title}}", { title: name })}
     accessibilityValue={{ text: [info.detail, info.extra, info.note].filter(Boolean).join(", ") }}
     onPress={onPress} onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
-    style={[s.tile, row ? s.listTile : { minHeight: height, padding: compact ? 11 : 14 }, hovered && s.hovered]}>
+    style={[s.tile, row ? s.listTile : { flex: 1, minHeight: height, padding: compact ? 11 : 14 }, hovered && s.hovered]}>
     {row ? <ToolArt id={id} size={52} /> : <Artwork id={id} shape={shape} clearance={clearance} />}
     <View style={[s.copy, row && s.grow, broad && !hero && s.wideCopy]} onLayout={event => setClearance(Math.ceil(event.nativeEvent.layout.height) + (compact ? 10 : 14))}>
       <Text style={[s.name, small && s.smallName, compact && s.tinyName]}>{name}</Text>

@@ -7,7 +7,7 @@ import { returnHome } from "../../utils/navigation";
 import { FeedbackPressable as Pressable } from "../../components/FeedbackPressable";
 import { BackButton } from "../../components/BackButton";
 import * as Haptics from "expo-haptics";
-import React, { useMemo, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { Keyboard, Modal, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
@@ -25,7 +25,7 @@ import {
   STANDARD_BOXES,
 } from "../../utils/boxFill/boxFill";
 import { useStyles } from "./styles";
-import { formatBoxVolume, normalizeVolumeInput } from "./volumeInput";
+import { formatBoxVolume, normalizeVolumeInput, readBoxVolume } from "./volumeInput";
 
 type Picker =
   | { kind: "device-size" }
@@ -86,6 +86,7 @@ export default function BoxFillScreen() {
   const { t } = useI18n();
 
   const [boxFamily] = useSessionField(boxDraft, "boxFamily");
+  const [commonFamily] = useSessionField(boxDraft, "commonFamily");
   const [depth, setDepth] = useSessionField(boxDraft, "depth");
   const [markedVolume, setMarkedVolume] = useSessionField(boxDraft, "markedVolume");
   // Retain the chosen panel for the duration of the sheet's closing animation.
@@ -97,7 +98,7 @@ export default function BoxFillScreen() {
   const [addOn] = useSessionField(boxDraft, "addOn");
   const [addOnVolume, setAddOnVolume] = useSessionField(boxDraft, "addOnVolume");
   const [wires, setWires] = useSessionField(boxDraft, "wires");
-  const [nextRowId, setNextRowId] = useSessionField(boxDraft, "nextRowId");
+  const [resetUndo] = useSessionField(boxDraft, "resetUndo");
   const [deviceCount, setDeviceCount] = useSessionField(boxDraft, "deviceCount");
   const [deviceWireSize, setDeviceWireSize] = useSessionField(boxDraft, "deviceWireSize");
   const [hasInternalClamp, setHasInternalClamp] = useSessionField(boxDraft, "hasInternalClamp");
@@ -111,41 +112,46 @@ export default function BoxFillScreen() {
 
   const standardOptions = boxFamily === "marked" ? [] : STANDARD_BOXES[boxFamily];
   const selectedStandardBox = standardOptions.find((option) => option.depth === depth)
-    ?? standardOptions.at(-1);
+    ?? standardOptions[0];
+  const stamped = boxFamily === "marked";
+  const needsVolume = stamped || addOn !== "none";
+  const { volume, error } = readBoxVolume(stamped ? markedVolume : addOnVolume);
+  const volumeError = needsVolume ? error : null;
+  const needsAddOnVolume = !stamped && addOn !== "none" && volume === null;
+  const isReady = !needsVolume || volume !== null;
   const baseVolume = selectedStandardBox?.volume ?? 0;
-  const extraVolume = addOn === "none" ? 0 : Number(addOnVolume) || 0;
-  const availableVolume = boxFamily === "marked"
-    ? Number(markedVolume) || 0
-    : baseVolume + extraVolume;
-  const entries = wires.map(({ quantity, role, size }) => ({ quantity, role, size }));
-  const result = useMemo(
-    () => calculateBoxFill({
-      availableVolume,
-      deviceCount,
-      deviceWireSize,
-      hasInternalClamp,
-      wires: entries,
-    }),
-    // All entry values are represented by wires.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [availableVolume, deviceCount, deviceWireSize, hasInternalClamp, wires],
-  );
-  const nextBox = boxFamily === "marked"
-    ? null
-    : getNextStandardBox(result.requiredVolume, boxFamily)
-      ?? getNextStandardBox(result.requiredVolume);
-  const needsAddOnVolume = boxFamily !== "marked" && addOn !== "none" && extraVolume <= 0;
-  const isReady = availableVolume > 0 && !needsAddOnVolume;
+  const extraVolume = !stamped && addOn !== "none" ? volume ?? 0 : 0;
+  const availableVolume = stamped ? volume ?? 0 : baseVolume + extraVolume;
+  const result = calculateBoxFill({ availableVolume, deviceCount, deviceWireSize, hasInternalClamp, wires });
+  // A larger volume in a different family may be unsuitable for the device.
+  const nextBox = isReady && !result.fits && boxFamily !== "marked"
+    ? getNextStandardBox(result.requiredVolume, boxFamily) : null;
   const usedPercent = isReady ? (result.requiredVolume / availableVolume) * 100 : 0;
   const resultIsVisible = resultLayout.height > 0
     && resultLayout.y < scrollY + viewportHeight - 56
     && resultLayout.y + resultLayout.height > scrollY + 12;
   const amountShort = Math.max(0, result.requiredVolume - availableVolume);
   const liveResultText = !isReady
-    ? needsAddOnVolume ? t("ENTER ADD-ON VOLUME") : t("ENTER BOX VOLUME")
+    ? volumeError ? t("CHECK VOLUME") : needsAddOnVolume ? t("ENTER ADD-ON VOLUME") : t("ENTER BOX VOLUME")
     : result.fits
       ? t("FITS • {{volume}} in³ remaining", { volume: formatBoxVolume(result.remainingVolume) })
       : t("TOO FULL • Need {{volume}} in³ more", { volume: formatBoxVolume(amountShort) });
+
+  function resetCalculation(undo: boolean) {
+    pulse();
+    Keyboard.dismiss();
+    setBoxBuilderPicker(null);
+    setPicker(null);
+    setShowBreakdown(false);
+    setShowBoxHelp(false);
+    if (undo) boxDraft.undoReset();
+    else boxDraft.resetWithUndo();
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }
+
+  function rowLabel(label: string, index: number) {
+    return wires.length > 1 ? t("{{label}}, row {{row}}", { label, row: index + 1 }) : label;
+  }
 
   function chooseFamily(nextFamily: BoxFamily) {
     pulse();
@@ -183,21 +189,18 @@ export default function BoxFillScreen() {
 
   function addWire() {
     pulse();
-    setWires((current) => [
+    boxDraft.setValue(current => ({
       ...current,
-      {
-        id: nextRowId,
-        quantity: 1,
-        role: "insulated",
-        size: current.at(-1)?.size ?? "12",
-      },
-    ]);
-    setNextRowId((current) => current + 1);
+      wires: [...current.wires, {
+        id: current.nextRowId, quantity: 1, role: "insulated", size: current.wires.at(-1)?.size ?? "12",
+      }],
+      nextRowId: current.nextRowId + 1,
+    }));
   }
 
   function removeWire(id: number) {
     pulse();
-    setWires((current) => current.filter((wire) => wire.id !== id));
+    setWires(current => current.length > 1 ? current.filter(wire => wire.id !== id) : current);
   }
 
   function selectWireSize(size: BoxWireSize) {
@@ -226,6 +229,11 @@ export default function BoxFillScreen() {
     setDeviceCount((current) => Math.max(0, Math.min(20, current + change)));
   }
 
+  const builderTitle = {
+    size: t("Choose face size"), depth: t("Choose depth"),
+    shape: t("Choose shape"), "add-on": t("Add anything?"),
+  }[boxBuilderPicker];
+  const pickerTitle = picker?.kind === "role" ? t("What kind of wire?") : t("Choose wire size");
   const boxTitle = boxFamily === "marked"
     ? t("Marked box")
     : standardBoxDescription(boxFamily, selectedStandardBox?.depth ?? depth, t);
@@ -246,7 +254,7 @@ export default function BoxFillScreen() {
             returnHome();
           }} />
         <ScreenTitle>{t("Box Fill")}</ScreenTitle>
-        <ResetDraftButton label={t("Reset box calculation")} onPress={() => { pulse(); boxDraft.reset(); }} />
+        <ResetDraftButton label={t("Reset box calculation")} onPress={() => resetCalculation(false)} />
       </ScreenHeader>
 
       <View style={styles.modeSwitchWrap}>
@@ -263,6 +271,14 @@ export default function BoxFillScreen() {
         scrollEventThrottle={32}
         showsVerticalScrollIndicator={false}
       >
+        {resetUndo && (
+          <View style={styles.resetBar}>
+            <Text accessibilityLiveRegion="polite" style={styles.resetMessage}>{t("Calculation reset")}</Text>
+            <Pressable accessibilityRole="button" onPress={() => resetCalculation(true)} style={styles.undoButton}>
+              <Text style={styles.undoLabel}>{t("Undo reset")}</Text>
+            </Pressable>
+          </View>
+        )}
         <View style={styles.introRow}>
           <View style={styles.stepCopy}>
             <Text accessibilityRole="header" style={styles.heroTitle}>{t("Choose the box")}</Text>
@@ -275,7 +291,8 @@ export default function BoxFillScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ selected: boxFamily !== "marked" }}
-            onPress={() => chooseFamily(boxFamily === "marked" ? "four-square" : boxFamily)}
+            aria-pressed={!stamped}
+            onPress={() => chooseFamily(commonFamily)}
             style={({ pressed }) => [
               styles.boxModeChoice,
               boxFamily !== "marked" && styles.boxModeChoiceSelected,
@@ -290,6 +307,7 @@ export default function BoxFillScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ selected: boxFamily === "marked" }}
+            aria-pressed={stamped}
             onPress={() => chooseFamily("marked")}
             style={({ pressed }) => [
               styles.boxModeChoice,
@@ -312,10 +330,9 @@ export default function BoxFillScreen() {
                 <TextInput
                   accessibilityLabel={t("Box volume in cubic inches")}
                   keyboardType="decimal-pad"
-                  onChangeText={(value) => {
-                    const normalized = normalizeVolumeInput(value);
-                    if (normalized !== null) setMarkedVolume(normalized);
-                  }}
+                  onChangeText={value => setMarkedVolume(normalizeVolumeInput(value) ?? value)}
+                  accessibilityHint={volumeError ? t(volumeError) : t("Look inside for a number ending in in³.")}
+                  autoCorrect={false}
                   onSubmitEditing={() => Keyboard.dismiss()}
                   placeholder="30.3"
                   placeholderTextColor={styles.markedPlaceholder.color}
@@ -323,7 +340,11 @@ export default function BoxFillScreen() {
                   style={styles.markedInput}
                   value={markedVolume}
                 />
-                <Text style={styles.markedUnit}>{t("Look inside for a number ending in in³.")}</Text>
+                <Text
+                  accessibilityRole={volumeError ? "alert" : undefined}
+                  accessibilityLiveRegion="polite"
+                  style={[styles.markedUnit, volumeError && styles.invalidVolume]}
+                >{volumeError ? t(volumeError) : t("Look inside for a number ending in in³.")}</Text>
               </View>
               <Pressable
                 accessibilityRole="button"
@@ -398,10 +419,9 @@ export default function BoxFillScreen() {
                     <TextInput
                       accessibilityLabel={t("Add-on volume in cubic inches")}
                       keyboardType="decimal-pad"
-                      onChangeText={(value) => {
-                        const normalized = normalizeVolumeInput(value);
-                        if (normalized !== null) setAddOnVolume(normalized);
-                      }}
+                      onChangeText={value => setAddOnVolume(normalizeVolumeInput(value) ?? value)}
+                      accessibilityHint={volumeError ? t(volumeError) : t("Use the capacity marked by the manufacturer.")}
+                      autoCorrect={false}
                       onSubmitEditing={() => Keyboard.dismiss()}
                       placeholder="0.0"
                       placeholderTextColor={styles.markedPlaceholder.color}
@@ -409,7 +429,11 @@ export default function BoxFillScreen() {
                       style={styles.markedInput}
                       value={addOnVolume}
                     />
-                    <Text style={styles.markedUnit}>{t("Use the capacity marked by the manufacturer.")}</Text>
+                    <Text
+                      accessibilityRole={volumeError ? "alert" : undefined}
+                      accessibilityLiveRegion="polite"
+                      style={[styles.markedUnit, volumeError && styles.invalidVolume]}
+                    >{volumeError ? t(volumeError) : t("Use the capacity marked by the manufacturer.")}</Text>
                   </View>
                   <Pressable
                     accessibilityRole="button"
@@ -427,6 +451,7 @@ export default function BoxFillScreen() {
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ expanded: showBoxHelp }}
+          aria-expanded={showBoxHelp}
           onPress={() => {
             pulse();
             setShowBoxHelp((current) => !current);
@@ -453,45 +478,47 @@ export default function BoxFillScreen() {
         </View>
 
         <View style={styles.wireList}>
-          {wires.map((wire) => (
+          {wires.map((wire, index) => (
             <View key={wire.id} style={styles.wireCard}>
               <View style={styles.wireTopRow}>
                 <FillQuantityControl
-                  accessibilityLabel={t("{{size}} wire quantity", { size: displayWireSize(wire.size) })}
+                  accessibilityLabel={rowLabel(t("{{size}} wire quantity", { size: displayWireSize(wire.size) }), index)}
                   onChange={(quantity) => setQuantity(wire.id, quantity)}
                   value={wire.quantity}
                 />
 
-                <Pressable
-                  accessibilityLabel={t("Wire size {{size}}", { size: displayWireSize(wire.size) })}
-                  accessibilityRole="button"
-                  onPress={() => {
-                    pulse();
-                    setPicker({ kind: "wire-size", rowId: wire.id });
-                  }}
-                  style={({ pressed }) => [styles.wireSizeButton, pressed && styles.pressed]}
-                >
-                  <View style={styles.flexibleCopy}>
-                    <Text style={styles.controlLabel}>{t("Wire size")}</Text>
-                    <Text style={styles.controlValue}>{displayWireSize(wire.size)}</Text>
-                  </View>
-                  <AppIcon name="down" color={styles.chevron.color} size={18} />
-                </Pressable>
-
-                {wires.length > 1 ? (
+                <View style={[styles.wireActions, wires.length > 1 && styles.wireActionsWithRemove]}>
                   <Pressable
-                    accessibilityLabel={t("Remove this wire row")}
+                    accessibilityLabel={rowLabel(t("Wire size {{size}}", { size: displayWireSize(wire.size) }), index)}
                     accessibilityRole="button"
-                    onPress={() => removeWire(wire.id)}
-                    style={({ pressed }) => [styles.removeButton, pressed && styles.pressed]}
+                    onPress={() => {
+                      pulse();
+                      setPicker({ kind: "wire-size", rowId: wire.id });
+                    }}
+                    style={({ pressed }) => [styles.wireSizeButton, pressed && styles.pressed]}
                   >
-                    <AppIcon name="close" color={styles.removeButtonText.color} size={21} />
+                    <View style={styles.flexibleCopy}>
+                      <Text style={styles.controlLabel}>{t("Wire size")}</Text>
+                      <Text style={styles.controlValue}>{displayWireSize(wire.size)}</Text>
+                    </View>
+                    <AppIcon name="down" color={styles.chevron.color} size={18} />
                   </Pressable>
-                ) : null}
+
+                  {wires.length > 1 ? (
+                    <Pressable
+                      accessibilityLabel={t("Remove wire row {{row}}, {{size}}", { row: index + 1, size: displayWireSize(wire.size) })}
+                      accessibilityRole="button"
+                      onPress={() => removeWire(wire.id)}
+                      style={({ pressed }) => [styles.removeButton, pressed && styles.pressed]}
+                    >
+                      <AppIcon name="close" color={styles.removeButtonText.color} size={21} />
+                    </Pressable>
+                  ) : null}
+                </View>
               </View>
 
               <Pressable
-                accessibilityLabel={t("Count as {{role}}", { role: t(roleLabel(wire.role)) })}
+                accessibilityLabel={rowLabel(t("Count as {{role}}", { role: t(roleLabel(wire.role)) }), index)}
                 accessibilityRole="button"
                 onPress={() => {
                   pulse();
@@ -540,18 +567,22 @@ export default function BoxFillScreen() {
               <Pressable
                 accessibilityLabel={t("Remove one device")}
                 accessibilityRole="button"
+                disabled={deviceCount === 0}
                 onPress={() => changeDeviceCount(-1)}
-                style={({ pressed }) => [styles.smallStepButton, pressed && styles.pressed]}
+                style={({ pressed }) => [styles.smallStepButton, !deviceCount && styles.disabledStep, pressed && styles.pressed]}
               ><Text style={styles.smallStepText}>−</Text></Pressable>
-              <Text style={styles.smallStepValue}>{deviceCount}</Text>
+              <Text accessibilityLiveRegion="polite" style={styles.smallStepValue}>{deviceCount}</Text>
               <Pressable
                 accessibilityLabel={t("Add one device")}
                 accessibilityRole="button"
+                disabled={deviceCount === 20}
                 onPress={() => changeDeviceCount(1)}
-                style={({ pressed }) => [styles.smallStepButton, pressed && styles.pressed]}
+                style={({ pressed }) => [styles.smallStepButton, deviceCount === 20 && styles.disabledStep, pressed && styles.pressed]}
               ><Text style={styles.smallStepText}>＋</Text></Pressable>
             </View>
           </View>
+
+          {deviceCount === 20 && <Text accessibilityLiveRegion="polite" style={styles.deviceHelp}>{t("20 straps is the entry limit.")}</Text>}
 
           {deviceCount > 0 ? (
             <Pressable
@@ -573,7 +604,7 @@ export default function BoxFillScreen() {
 
           {deviceCount > 0 ? (
             <Text style={styles.deviceHelp}>
-              {t("No device volume is needed. Each strap counts as two allowances based on this wire size.")}</Text>
+              {t("Each strap uses two allowances at the selected size. Check mixed sizes and multi-gang devices separately.")}</Text>
           ) : null}
 
           <View style={styles.extraDivider} />
@@ -581,6 +612,7 @@ export default function BoxFillScreen() {
           <Pressable
             accessibilityRole="switch"
             accessibilityState={{ checked: hasInternalClamp }}
+            aria-checked={hasInternalClamp}
             onPress={() => {
               pulse();
               setHasInternalClamp((current) => !current);
@@ -595,6 +627,9 @@ export default function BoxFillScreen() {
               <View style={[styles.toggleKnob, hasInternalClamp && styles.toggleKnobOn]} />
             </View>
           </Pressable>
+          {hasInternalClamp && deviceCount > 0 && (
+            <Text style={styles.deviceHelp}>{t("Based on the largest wire entered, including the device wire.")}</Text>
+          )}
         </View>
 
         <View style={[
@@ -611,7 +646,7 @@ export default function BoxFillScreen() {
                 !isReady && styles.resultStatusWaiting,
               ]}>
                 {!isReady
-                  ? needsAddOnVolume ? t("ENTER ADD-ON") : t("ENTER VOLUME")
+                  ? volumeError ? t("CHECK VOLUME") : needsAddOnVolume ? t("ENTER ADD-ON") : t("ENTER VOLUME")
                   : result.fits ? t("FITS") : t("TOO FULL")}
               </Text>
             </View>
@@ -639,10 +674,10 @@ export default function BoxFillScreen() {
             </View>
             <View style={styles.detailRule} />
             <View style={styles.detailBlock}>
-              <Text style={styles.detailLabel}>{result.fits ? t("SPACE LEFT") : t("NEXT STEP")}</Text>
+              <Text style={styles.detailLabel}>{isReady && result.fits ? t("SPACE LEFT") : t("NEXT STEP")}</Text>
               <Text style={styles.detailValue}>
                 {!isReady
-                  ? needsAddOnVolume ? t("Enter add-on") : t("Enter stamp")
+                  ? volumeError ? t("Check the entry") : needsAddOnVolume ? t("Enter add-on") : t("Enter stamp")
                   : result.fits
                     ? `${formatBoxVolume(result.remainingVolume)} in³`
                     : nextBox
@@ -661,6 +696,10 @@ export default function BoxFillScreen() {
             </View>
           </View>
 
+          {isReady && !result.fits && (
+            <Text style={styles.shortfall}>{t("{{volume}} in³ short", { volume: formatBoxVolume(amountShort) })}</Text>
+          )}
+
           <Pressable
             accessibilityRole="button"
             onPress={() => {
@@ -668,6 +707,7 @@ export default function BoxFillScreen() {
               setShowBreakdown((current) => !current);
             }}
             accessibilityState={{ expanded: showBreakdown }}
+            aria-expanded={showBreakdown}
             style={({ pressed }) => [styles.breakdownButton, pressed && styles.pressed]}
           >
             <Text style={styles.breakdownButtonText}>{showBreakdown ? t("Hide breakdown") : t("See what counts")}</Text>
@@ -686,6 +726,7 @@ export default function BoxFillScreen() {
 
         <View style={styles.codeNote}>
           <Text style={styles.codeNoteTitle}>{t("FIELD REFERENCE")}</Text>
+          <Text style={styles.codeNoteText}>{t("Check long loops, support fittings and any other unlisted items separately.")}</Text>
           <Text style={styles.codeNoteText}>
             {t("Solid and stranded conductors use the same volume allowance here. Verify the box’s manufacturer marking, local rules, project specifications, and job requirements before installation. Larger conductors and pull-box sizing require a different calculation.")}</Text>
         </View>
@@ -710,10 +751,11 @@ export default function BoxFillScreen() {
           <Text style={styles.liveResultStatus}>{liveResultText}</Text>
           <Text numberOfLines={2} style={styles.liveResultBox}>{boxSummary}</Text>
         </View>
-        <Text style={styles.liveResultArrow}>{t("View details ↑")}</Text>
+        <Text style={styles.liveResultArrow}>{resultLayout.y < scrollY ? t("View details ↑") : t("View details ↓")}</Text>
       </Pressable> : null}
 
       <Modal
+        accessibilityLabel={builderTitle}
         animationType="slide"
         onRequestClose={() => setBoxBuilderPicker(null)}
         transparent
@@ -721,21 +763,13 @@ export default function BoxFillScreen() {
       >
         <SafeAreaProvider>
           <SafeAreaView edges={["top", "bottom"]} style={styles.modalSafe}>
-            <Pressable style={styles.modalScrim} onPress={() => setBoxBuilderPicker(null)} feedback="none" />
-            <View style={styles.sheet}>
+            <View aria-hidden style={styles.modalScrim} onStartShouldSetResponder={() => true} onResponderRelease={() => setBoxBuilderPicker(null)} />
+            <View accessibilityViewIsModal style={styles.sheet}>
               <View style={styles.sheetHandle} />
               <View style={styles.sheetHeader}>
                 <View style={styles.flexibleCopy}>
                   <Text style={styles.sheetEyebrow}>{t("BUILD YOUR BOX")}</Text>
-                  <Text style={styles.sheetTitle}>
-                    {boxBuilderPicker === "size"
-                      ? t("Choose face size")
-                      : boxBuilderPicker === "depth"
-                        ? t("Choose depth")
-                        : boxBuilderPicker === "shape"
-                          ? t("Choose shape")
-                          : t("Add anything?")}
-                  </Text>
+                  <Text accessibilityRole="header" style={styles.sheetTitle}>{builderTitle}</Text>
                 </View>
                 <Pressable
                   accessibilityRole="button"
@@ -758,6 +792,8 @@ export default function BoxFillScreen() {
                     ).map((option) => (
                       <Pressable
                         accessibilityRole="button"
+                        accessibilityState={{ selected: boxFamily === option.family }}
+                        aria-pressed={boxFamily === option.family}
                         key={option.family}
                         onPress={() => chooseFamily(option.family)}
                         style={({ pressed }) => [
@@ -789,6 +825,8 @@ export default function BoxFillScreen() {
                   standardOptions.map((option) => (
                     <Pressable
                       accessibilityRole="button"
+                      accessibilityState={{ selected: depth === option.depth }}
+                      aria-pressed={depth === option.depth}
                       key={option.depth}
                       onPress={() => chooseDepth(option.depth)}
                       style={({ pressed }) => [
@@ -812,6 +850,8 @@ export default function BoxFillScreen() {
                   ] as { hint: string; label: string; shape: BoxShape }[]).map((option) => (
                     <Pressable
                       accessibilityRole="button"
+                      accessibilityState={{ selected: boxShape(boxFamily) === option.shape }}
+                      aria-pressed={boxShape(boxFamily) === option.shape}
                       key={option.shape}
                       onPress={() => chooseShape(option.shape)}
                       style={({ pressed }) => [
@@ -831,6 +871,8 @@ export default function BoxFillScreen() {
                   (["none", "mud-ring", "extension"] as BoxAddOn[]).map((option) => (
                     <Pressable
                       accessibilityRole="button"
+                      accessibilityState={{ selected: addOn === option }}
+                      aria-pressed={addOn === option}
                       key={option}
                       onPress={() => chooseAddOn(option)}
                       style={({ pressed }) => [
@@ -856,6 +898,7 @@ export default function BoxFillScreen() {
       </Modal>
 
       <Modal
+        accessibilityLabel={pickerTitle}
         animationType="slide"
         onRequestClose={() => setPicker(null)}
         transparent
@@ -863,15 +906,13 @@ export default function BoxFillScreen() {
       >
         <SafeAreaProvider>
           <SafeAreaView edges={["top", "bottom"]} style={styles.modalSafe}>
-            <Pressable style={styles.modalScrim} onPress={() => setPicker(null)} feedback="none" />
-            <View style={styles.sheet}>
+            <View aria-hidden style={styles.modalScrim} onStartShouldSetResponder={() => true} onResponderRelease={() => setPicker(null)} />
+            <View accessibilityViewIsModal style={styles.sheet}>
               <View style={styles.sheetHandle} />
               <View style={styles.sheetHeader}>
                 <View style={styles.flexibleCopy}>
                   <Text style={styles.sheetEyebrow}>{t("BOX FILL INPUT")}</Text>
-                  <Text style={styles.sheetTitle}>
-                    {picker?.kind === "role" ? t("What kind of wire?") : t("Choose wire size")}
-                  </Text>
+                  <Text accessibilityRole="header" style={styles.sheetTitle}>{pickerTitle}</Text>
                 </View>
                 <Pressable
                   accessibilityRole="button"
@@ -889,6 +930,7 @@ export default function BoxFillScreen() {
                         <Pressable
                           accessibilityRole="button"
                           accessibilityState={{ selected }}
+                          aria-pressed={selected}
                           key={role}
                           onPress={() => selectRole(role)}
                           style={({ pressed }) => [
@@ -923,6 +965,7 @@ export default function BoxFillScreen() {
                         <Pressable
                           accessibilityRole="button"
                           accessibilityState={{ selected }}
+                          aria-pressed={selected}
                           key={size}
                           onPress={() => selectWireSize(size)}
                           style={({ pressed }) => [

@@ -173,8 +173,11 @@ export type ConduitFillResult = {
   conduitArea: number;
   fillLimitPercent: number;
   fillPercent: number;
+  displayFillPercent: number;
   fits: boolean;
+  checkSameSizeTable: boolean;
   remainingArea: number;
+  excessArea: number;
   usedArea: number;
 };
 
@@ -190,7 +193,7 @@ export function calculateConduitFill(
   conduitSize: ConduitSize,
   wires: WireEntry[],
 ): ConduitFillResult {
-  const normalizedWires = wires.filter(({ quantity }) => quantity > 0);
+  const normalizedWires = wires.filter(({ quantity }) => quantity >= 1);
   const conductorCount = normalizedWires.reduce(
     (sum, { quantity }) => sum + Math.floor(quantity),
     0,
@@ -206,17 +209,27 @@ export function calculateConduitFill(
   // Preserve the existing three-decimal allowance and round it only once.
   const conduitThousandths = Math.round(conduitArea * 1000);
   const allowedUnits = Math.round(conduitThousandths * fillLimitPercent / 100) * 10;
-  const usedArea = usedUnits / 10000;
+  // Diagnostic only. An identical-wire count can round up at .8 using
+  // the unrounded area. Compare in tenths of a conductor, including
+  // duplicate rows, without raising the area-based fit or capacity.
+  const firstSize = normalizedWires[0]?.size;
+  const checkSameSizeTable = usedUnits > allowedUnits &&
+    normalizedWires.every(wire => wire.size === firstSize) &&
+    conduitThousandths * fillLimitPercent >=
+      Math.round(THHN_AREAS[firstSize] * 10000) * (10 * conductorCount - 2);
 
   return {
     allowableArea: allowedUnits / 10000,
     conductorCount,
     conduitArea,
     fillLimitPercent,
-    fillPercent: conduitArea ? (usedArea / conduitArea) * 100 : 0,
+    fillPercent: usedUnits * 10 / conduitThousandths,
+    displayFillPercent: Math.round(usedUnits * 100 / conduitThousandths) / 10,
     fits: conductorCount > 0 && usedUnits <= allowedUnits,
+    checkSameSizeTable,
     remainingArea: Math.max(0, allowedUnits - usedUnits) / 10000,
-    usedArea,
+    excessArea: Math.max(0, usedUnits - allowedUnits) / 10000,
+    usedArea: usedUnits / 10000,
   };
 }
 

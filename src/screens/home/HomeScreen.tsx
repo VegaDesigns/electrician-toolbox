@@ -5,6 +5,7 @@ import { BackHandler, Platform, ScrollView, Text, TextInput, useWindowDimensions
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useBetaAccess } from "../../beta";
 import { AppIcon } from "../../components/AppIcon";
+import { AppearanceNotice } from "../../components/AppearanceNotice";
 import { FeedbackPressable as Pressable } from "../../components/FeedbackPressable";
 import { IconButton } from "../../components/IconButton";
 import { releaseConfiguration } from "../../config/release";
@@ -27,17 +28,20 @@ function Toolbox({ start }: { start: "favorites" | "all" }) {
   const { t } = useI18n();
   const { width, height, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const { preferences, setAppearance, loadFailed, error, retrySave, theme: { colors, mode } } = useAppTheme();
+  const { preferences, setAppearance, readOnly, theme: { colors, mode } } = useAppTheme();
   const beta = useBetaAccess();
   const s = useStyles();
   const info = useTileDetails();
   const [page, go] = useState<Page>(start);
   const [query, search] = useState("");
+  // Browser text enlargement can leave useWindowDimensions().fontScale at 1.
+  // Measure a fixed-size label outside the tiles so the list cannot resize its own trigger.
+  const [largeWebText, setLargeWebText] = useState(false);
   useFocusEffect(useCallback(() => {
-    if (page === start || page === "edit") return;
+    if ((page === start && !query) || page === "edit") return;
     const listener = BackHandler.addEventListener("hardwareBackPress", () => { search(""); go(start); return true; });
     return () => listener.remove();
-  }, [page, start]));
+  }, [page, start, query]));
 
   function open(id: ToolId) {
     Haptics.selectionAsync().catch(() => {});
@@ -53,7 +57,7 @@ function Toolbox({ start }: { start: "favorites" | "all" }) {
   const available = height - insets.top - insets.bottom;
   const compact = width < 365 || available < 705;
   const wide = !isHome && width >= 840 && fontScale < 1.3;
-  const single = fontScale > 1.22 || width < 315;
+  const single = fontScale > 1.22 || width < 315 || largeWebText;
   const list = single || preferences.toolView === "list";
   const cols = list ? 1 : wide ? 4 : 2;
   const navHeight = Math.max(58, Math.min(76, Math.round(available * .08)));
@@ -75,18 +79,18 @@ function Toolbox({ start }: { start: "favorites" | "all" }) {
     <ScrollView key={page} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
       contentContainerStyle={[s.wrap, !isHome && s.library, wide && s.libraryWide, width < 365 && { paddingHorizontal: 12 }]}>
       <View style={[s.nav, { minHeight: navHeight }]}>
-        {isHome ? <View style={s.brandRow}><Text style={s.brand}>{releaseConfiguration.workingName}</Text>
+        {isHome ? <View style={s.brandRow}><Text style={s.brand}
+          onLayout={Platform.OS === "web" ? event => setLargeWebText(event.nativeEvent.layout.height > 52) : undefined}>{releaseConfiguration.workingName}</Text>
           <View style={[s.slash, mode === "light" && preferences.themeId === "signature" && { backgroundColor: colors.illustrationBlue }]} /></View>
           : <IconButton icon="back" label="Back to favorites" onPress={showFavorites} />}
         {!isHome && <Text accessibilityRole="header" style={[s.title, compact && s.smallTitle]}>{t("Toolbox")}</Text>}
         <IconButton icon="settings" label="Open app settings" onPress={() => router.push("/settings")} />
       </View>
-      {error && <Pressable accessibilityRole="button" accessibilityLabel={t(loadFailed ? "Retry loading" : "Save again")} onPress={retrySave} style={s.warning}>
-        <Text accessibilityRole="alert" style={s.warningText}>{t(error)} {t(loadFailed ? "Retry loading" : "Save again")}</Text></Pressable>}
+      <AppearanceNotice />
       {isHome ? <>
         <View style={[s.titleBar, { marginBottom: pad }]}>
           <Text accessibilityRole="header" style={[s.title, compact && s.smallTitle]}>{t("Favorites")}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("Edit favorites")} disabled={loadFailed} accessibilityState={{ disabled: loadFailed }} onPress={() => go("edit")} style={s.textButton}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("Edit favorites")} disabled={readOnly} accessibilityState={{ disabled: readOnly }} onPress={() => go("edit")} style={s.textButton}>
             <Text style={s.link}>{t("Edit")}</Text>
           </Pressable>
         </View>
@@ -122,7 +126,7 @@ function Toolbox({ start }: { start: "favorites" | "all" }) {
             {(["grid", "list"] as const).map(view => {
               const checked = view === (preferences.toolView ?? "grid");
               return <Pressable key={view} accessibilityRole="radio" accessibilityLabel={t(view === "grid" ? "Grid view" : "List view")}
-                aria-checked={checked} accessibilityState={{ checked }} onPress={() => setAppearance({ toolView: view })}
+                aria-checked={checked} disabled={readOnly} accessibilityState={{ checked, disabled: readOnly }} onPress={() => setAppearance({ toolView: view })}
                 style={[s.switchItem, checked && s.active]}>
                 <AppIcon name={view} size={20} color={checked ? colors.inverseText : colors.textMuted} />
               </Pressable>;

@@ -1,5 +1,12 @@
 import type { MaterialList, MaterialLists } from "../../utils/jobBoard/materialLists";
 
+/** Keep a partial collection visible without rounding it to empty or complete. */
+export function progressPercent(done: number, total: number): number {
+  if (done === 0) return 0;
+  if (done === total) return 100;
+  return Math.min(99, Math.max(1, Math.round(done / total * 100)));
+}
+
 /** Count line items the same way on Home and on the list. Quantities and notes aren't checkboxes. */
 export function summarizeList(list: MaterialList) {
   let total = 0;
@@ -15,7 +22,7 @@ export function summarizeList(list: MaterialList) {
     done,
     total,
     remaining: total - done,
-    percent: total ? Math.round((done / total) * 100) : 0,
+    percent: progressPercent(done, total),
     notes: list.lines.length - total,
   };
 }

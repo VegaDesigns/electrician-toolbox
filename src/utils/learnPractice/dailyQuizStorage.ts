@@ -14,6 +14,18 @@ export type DailyQuizSnapshot = Readonly<{
 }>;
 export type BeginQuizResult = Readonly<{ status: "started" | "resume" | "limit" | "error"; attempt?: QuizAttempt }>;
 
+// Serialize the whole read/check/write across tabs when Web Locks are available.
+// Other platforms share an in-process queue. An HTTP preview also checks readback.
+let pendingMutation = Promise.resolve();
+function withQuizLock<T>(operation: () => Promise<T>): Promise<T> {
+  if (typeof window !== "undefined" && window.isSecureContext && window.navigator?.locks) {
+    return window.navigator.locks.request(DAILY_QUIZ_STORAGE_KEY, operation);
+  }
+  const next = pendingMutation.then(operation);
+  pendingMutation = next.then(() => {}, () => {});
+  return next;
+}
+
 /** All allowance checks and writes share one queue; no unlock is published before durable save. */
 export function createDailyQuizController(storage: Pick<KeyValueStorage, "getItem" | "setItem">, clock: () => Date = () => new Date()) {
   let snapshot: DailyQuizSnapshot = { state: EMPTY_DAILY_QUIZ, ready: false, loading: false, saving: false, error: null, dayKey: localQuizDay(clock()) };
@@ -30,21 +42,44 @@ export function createDailyQuizController(storage: Pick<KeyValueStorage, "getIte
     const dayKey = localQuizDay(clock());
     if (dayKey !== snapshot.dayKey) publish({ dayKey });
   }
+  // Never overwrite an answer, reservation or unreadable history left by a different tab.
+  async function readCurrent() {
+    const state = parseDailyQuiz(await storage.getItem(DAILY_QUIZ_STORAGE_KEY));
+    publish({ state, ready: true, error: null, dayKey: localQuizDay(clock()) });
+  }
   function load(force = false): Promise<void> {
     if (loading) return loading;
     if (snapshot.ready && !force) return Promise.resolve();
     publish({ loading: true });
     loading = Promise.resolve().then(async () => {
       await queue.catch(() => undefined);
-      const state = parseDailyQuiz(await storage.getItem(DAILY_QUIZ_STORAGE_KEY));
-      publish({ state, ready: true, error: null, dayKey: localQuizDay(clock()) });
+      await readCurrent();
     }).catch(() => publish({ error: "load" })).finally(() => { loading = null; publish({ loading: false }); });
     return loading;
   }
-  function enqueue<T>(operation: () => Promise<T>): Promise<T> {
+  function refreshHistory() {
+    // A storage event can describe an older value. Read the current record after
+    // outstanding writes, without dismissing an explicit retry notice.
+    const refresh = queue.catch(() => undefined).then(async () => {
+      if (!snapshot.ready || snapshot.loading || snapshot.error || isStoragePreparing()) return;
+      try { await readCurrent(); }
+      catch { publish({ error: "load" }); }
+    });
+    queue = refresh;
+    return refresh;
+  }
+  function enqueue<T>(failure: T, operation: () => Promise<T>): Promise<T> {
     pending++;
     publish({ saving: true });
-    const promise = queue.catch(() => undefined).then(operation).finally(() => {
+    const promise = queue.catch(() => undefined).then(() => withQuizLock(async () => {
+      if (!snapshot.ready || snapshot.loading || snapshot.error || isStoragePreparing()) return failure;
+      await readCurrent();
+      if (isStoragePreparing()) return failure;
+      return operation();
+    })).catch(() => {
+      publish({ error: "load" });
+      return failure;
+    }).finally(() => {
       pending--;
       publish({ saving: pending > 0 });
     });
@@ -53,7 +88,12 @@ export function createDailyQuizController(storage: Pick<KeyValueStorage, "getIte
   }
   async function persist(state: DailyQuizState): Promise<boolean> {
     try {
-      await storage.setItem(DAILY_QUIZ_STORAGE_KEY, JSON.stringify(state));
+      const next = JSON.stringify(state);
+      await storage.setItem(DAILY_QUIZ_STORAGE_KEY, next);
+      if (typeof window !== "undefined" && window.document && !(window.isSecureContext && window.navigator?.locks)) {
+        await new Promise(resolve => setTimeout(resolve, 16));
+        if (await storage.getItem(DAILY_QUIZ_STORAGE_KEY) !== next) throw new Error("Quiz history changed during save");
+      }
       publish({ state, error: null });
       return true;
     } catch {
@@ -62,20 +102,23 @@ export function createDailyQuizController(storage: Pick<KeyValueStorage, "getIte
       return false;
     }
   }
-  function begin(request: BeginQuizRequest): Promise<BeginQuizResult> {
-    const key = JSON.stringify([localQuizDay(clock()), request.lessonId, request.questionIds, request.isPro, !!request.restart]);
+  function begin(request: BeginQuizRequest, stillAuthorized = () => true): Promise<BeginQuizResult> {
+    const key = JSON.stringify([request.lessonId, request.questionIds, request.optionCounts, request.isPro, !!request.restart]);
     const active = beginning.get(key);
     if (active) return active;
-    const promise = enqueue<BeginQuizResult>(async () => {
-      refreshDay();
-      if (!snapshot.ready || snapshot.loading || snapshot.error || isStoragePreparing()) return { status: "error" };
+    const promise = enqueue<BeginQuizResult>({ status: "error" }, async () => {
+      if (!stillAuthorized()) return { status: "error" };
+      // One instant controls both eligibility and the reservation, including midnight.
+      const now = clock();
+      const dayKey = localQuizDay(now);
+      if (snapshot.dayKey !== dayKey) publish({ dayKey });
       const resume = !request.restart && matchingUnfinishedQuiz(snapshot.state, request);
       if (resume) return { status: "resume", attempt: resume };
-      if (!canStartDailyQuiz(snapshot.state, snapshot.dayKey, request.isPro)) {
-        return { status: "limit", attempt: freeQuizForDay(snapshot.state, snapshot.dayKey) };
+      if (!canStartDailyQuiz(snapshot.state, dayKey, request.isPro)) {
+        return { status: "limit", attempt: freeQuizForDay(snapshot.state, dayKey) };
       }
       let attempt: QuizAttempt;
-      try { attempt = makeQuizAttempt(snapshot.state, request, clock()); }
+      try { attempt = makeQuizAttempt(snapshot.state, request, now); }
       catch { return { status: "error" }; }
       if (!(await persist({ version: 1, attempts: [...snapshot.state.attempts, attempt] }))) return { status: "error" };
       return { status: "started", attempt };
@@ -85,8 +128,7 @@ export function createDailyQuizController(storage: Pick<KeyValueStorage, "getIte
     return promise;
   }
   function saveProgress(attemptId: string, progress: QuizProgress): Promise<boolean> {
-    return enqueue(async () => {
-      if (!snapshot.ready || snapshot.loading || snapshot.error || isStoragePreparing()) return false;
+    return enqueue<boolean>(false, async () => {
       const attempt = snapshot.state.attempts.find(item => item.id === attemptId);
       if (!attempt) return false;
       let next: QuizAttempt;
@@ -99,7 +141,7 @@ export function createDailyQuizController(storage: Pick<KeyValueStorage, "getIte
   return {
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    load: () => load(), retry: () => load(true), refreshDay, begin, saveProgress,
+    load: () => load(), retry: () => load(true), refreshDay, refreshHistory, begin, saveProgress,
     async settle() { await loading; await queue.catch(() => undefined); },
     reset() {
       snapshot = { state: EMPTY_DAILY_QUIZ, ready: false, loading: false, saving: false, error: null, dayKey: localQuizDay(clock()) };

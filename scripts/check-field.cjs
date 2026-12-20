@@ -99,13 +99,13 @@ async function run(browser, title, check) {
       await tap("PVC Sch. 40");
       await button(/^Other/).last().click();
       await tap(/^2-1\/2/, "Increase #12 wire quantity", "Wire size #12", "#2/0", /Add another wire/);
-      await button("Wire size #2/0").last().click();
-      await tap("#4", ...Array(11).fill("Increase #4 wire quantity"));
-      const result = async () => (await text()).split("RESULT").pop();
+      await button("Wire size #2/0, row 2").click();
+      await tap("#4", ...Array(11).fill("Increase #4 wire quantity, row 2"));
+      const result = async () => (await text()).split("AREA ESTIMATE").pop();
       const original = await result();
       assert.match(original, /FITS\s+40\.0%/);
-      await tap(...Array(6).fill("Decrease #4 wire quantity"), /Add another wire/);
-      for (let n = 0; n < 5; n++) await button("Increase #4 wire quantity").last().click();
+      await tap(...Array(6).fill("Decrease #4 wire quantity, row 2"), /Add another wire/);
+      for (let n = 0; n < 5; n++) await button("Increase #4 wire quantity, row 3").click();
       assert.equal(await result(), original);
     });
     await run(browser, "Box Fill preserves depth and displays a hundredth of a cubic inch", async ({ p, go, tap, text }) => {

@@ -89,7 +89,7 @@ export function calculateBoxFill({
   hasInternalClamp: boolean;
   wires: BoxWireEntry[];
 }): BoxFillResult {
-  const normalizedWires = wires.filter(({ quantity }) => quantity > 0);
+  const normalizedWires = wires.filter(({ quantity }) => quantity >= 1);
   const insulated = normalizedWires
     .filter(({ role }) => role === "insulated")
     .reduce(
@@ -105,12 +105,15 @@ export function calculateBoxFill({
     ? 0
     : 1 + Math.max(0, groundCount - 4) * 0.25;
   const grounds = groundAllowanceCount * getLargestAllowance(groundWires);
-  const devices = Math.max(0, Math.floor(deviceCount))
-    * 2
-    * BOX_WIRE_ALLOWANCES[deviceWireSize];
-  const clamps = hasInternalClamp ? getLargestAllowance(normalizedWires) : 0;
+  const straps = Math.max(0, Math.floor(deviceCount));
+  // A wire connected to a device can be larger than the entering conductors.
+  // Ignore the saved device gauge once all straps have been removed.
+  const deviceAllowance = straps > 0 ? BOX_WIRE_ALLOWANCES[deviceWireSize] : 0;
+  const devices = straps * 2 * deviceAllowance;
+  const clamps = hasInternalClamp
+    ? Math.max(getLargestAllowance(normalizedWires), deviceAllowance) : 0;
   const requiredVolume = insulated + grounds + devices + clamps;
-  const safeAvailableVolume = Math.max(0, availableVolume || 0);
+  const safeAvailableVolume = Number.isFinite(availableVolume) ? Math.max(0, availableVolume) : 0;
 
   return {
     availableVolume: safeAvailableVolume,

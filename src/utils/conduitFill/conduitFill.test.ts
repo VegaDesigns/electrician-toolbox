@@ -34,7 +34,61 @@ test("the rounded square-inch allowance remains the comparison basis", () => {
   assert.equal(result.usedArea, 0.122);
   assert.equal(result.allowableArea, 0.122);
   assert.equal(result.fillPercent.toFixed(1), "40.1");
+  assert.equal(result.excessArea, 0);
+  assert.equal(result.remainingArea, 0);
   assert.equal(result.fits, true);
+});
+
+test("the badge rounds exact half-tenths up without changing the raw meter or fit", () => {
+  const cases = [
+    calculateConduitFill("pvc40", "1", [{ size: "14", quantity: 2 }, { size: "2", quantity: 1 }]),
+    calculateConduitFill("emt", "1-1/4", [{ size: "14", quantity: 5 }, { size: "3", quantity: 2 }]),
+  ];
+  for (const result of cases) {
+    assert.equal(result.fillPercent, 16.25);
+    assert.equal(result.displayFillPercent, 16.3);
+    assert.equal(result.fits, true);
+  }
+});
+
+test("the exact excess distinguishes a mixed load that displays the nominal percentage", () => {
+  const result = calculateConduitFill("pvc80", "1", [{ size: "2", quantity: 1 }, { size: "3", quantity: 1 }]);
+  assert.equal(result.displayFillPercent, 31);
+  assert.equal(result.excessArea, 0.0001);
+  assert.equal(result.fits, false);
+  assert.equal(result.checkSameSizeTable, false);
+});
+
+test("same-size rounding prompts verification without increasing the area recommendation", () => {
+  const rows: WireEntry[] = [{ size: "14", quantity: 22 }];
+  const result = calculateConduitFill("emt", "3/4", rows);
+  assert.equal(result.checkSameSizeTable, true);
+  assert.equal(result.fits, false);
+  assert.equal(result.excessArea, 0.0004);
+  assert.equal(getMaxAdditionalConductors("emt", "3/4", [], "14"), 21);
+  assert.equal(findMinimumConduitSize("emt", rows), "1");
+  assert.deepEqual(calculateConduitFill("emt", "3/4", [
+    { size: "14", quantity: 12 }, { size: "14", quantity: 10 },
+  ]), result);
+  for (const quantity of [21, 23]) {
+    assert.equal(calculateConduitFill("emt", "3/4", [{ size: "14", quantity }]).checkSameSizeTable, false);
+  }
+  // Rounding the area before the diagnostic misses this count.
+  assert.equal(calculateConduitFill("emt", "1-1/4", [{ size: "6", quantity: 12 }]).checkSameSizeTable, true);
+});
+
+test("the review flag covers only the first over-limit count at the audited boundaries", () => {
+  let checks = 0;
+  for (const type of Object.keys(CONDUIT_LABELS) as ConduitType[]) {
+    for (const size of CONDUIT_SIZES) for (const wire of WIRE_SIZES) {
+      const max = getMaxAdditionalConductors(type, size, [], wire);
+      const at = (quantity: number) => calculateConduitFill(type, size, [{ size: wire, quantity }]);
+      assert.equal(at(max).checkSameSizeTable, false);
+      if (at(max + 1).checkSameSizeTable) checks++;
+      assert.equal(at(max + 2).checkSameSizeTable, false);
+    }
+  }
+  assert.equal(checks, 168);
 });
 
 test("all two-size exact boundaries are independent of row order and grouping", () => {

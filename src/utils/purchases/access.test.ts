@@ -254,3 +254,47 @@ test("failed restore during initialization cannot leave a cold route waiting for
   assert.equal(store.getSnapshot().ready, true);
   assert.equal(store.getSnapshot().isPro, false);
 });
+
+test("a revocation during account management outlives the next cached refresh", async () => {
+  const dialog = deferred<StoreReply>();
+  const store = createStoreSession(fakePort({ read: async () => activeRecord, run: () => dialog.promise }), false);
+  await store.refresh();
+  const manage = store.run({ kind: "manage" });
+  store.receive(revocation);
+  assert.equal(store.getSnapshot().operation, "manage");
+  assert.equal(store.getSnapshot().isPro, false);
+  dialog.resolve({ status: "managed" });
+  assert.equal(await manage, "managed");
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(store.getSnapshot().lastConfirmed, revocation.record);
+  assert.equal(store.getSnapshot().isPro, false);
+});
+
+test("an older callback cannot suppress a fresher read of lost access", async () => {
+  for (const reply of [freeRecord, activeRecord]) {
+    const next = deferred<SubscriptionReadResult>();
+    const store = createStoreSession(fakePort({ read: () => next.promise }), true);
+    store.receive(activeRecord);
+    const reading = store.refresh();
+    store.receive(reply);
+    next.resolve(revocation);
+    await reading;
+    assert.equal(store.getSnapshot().lastConfirmed, revocation.record);
+    assert.equal(store.getSnapshot().isPro, false);
+  }
+});
+
+test("contradictory ownership with the same timestamp blocks Pro and repeat checkout until newer evidence", async () => {
+  const tie = { ...freeRecord, record: { ...freeRecord.record, asOf: activeRecord.record.asOf } };
+  for (const order of [[tie, activeRecord], [activeRecord, tie]]) {
+    const store = createStoreSession(fakePort(), true);
+    order.forEach(store.receive);
+    store.receive(activeRecord);
+    assert.equal(store.getSnapshot().isPro, false);
+    assert.equal(store.getSnapshot().phase, "unconfirmed");
+    assert.equal(await store.run(checkout), "disabled");
+    store.receive(revocation);
+    assert.equal(store.getSnapshot().phase, "confirmed");
+    assert.equal(store.getSnapshot().lastConfirmed, revocation.record);
+  }
+});

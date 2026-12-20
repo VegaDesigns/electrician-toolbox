@@ -20,10 +20,11 @@ export function FillModeSwitch({ mode }: { mode: FillMode }) {
   }
 
   return (
-    <View accessibilityLabel={t("Fill guide type")} style={styles.track}>
+    <View accessibilityRole="tablist" accessibilityLabel={t("Fill guide type")} style={styles.track}>
       <Pressable
         accessibilityRole="tab"
         accessibilityState={{ selected: mode === "conduit" }}
+        aria-selected={mode === "conduit"}
         onPress={() => choose("conduit")}
         style={({ pressed }) => [
           styles.option,
@@ -37,6 +38,7 @@ export function FillModeSwitch({ mode }: { mode: FillMode }) {
       <Pressable
         accessibilityRole="tab"
         accessibilityState={{ selected: mode === "box" }}
+        aria-selected={mode === "box"}
         onPress={() => choose("box")}
         style={({ pressed }) => [
           styles.option,

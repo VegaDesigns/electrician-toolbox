@@ -21,7 +21,7 @@ export function BetaAccessControls({ onModeSelected }: { onModeSelected?: (mode:
         <Text style={s.title}>{copy(mode === "pro" ? "Test Pro" : "Test Free", mode === "pro" ? "Pro de prueba" : "Gratis de prueba")}{beta.mode === mode ? " ✓" : ""}</Text>
       </Pressable>)}
     </View>
-    <Text style={s.caption}>{copy("Your saved work stays available in both modes. This setting does not change any real subscription.", "Tu trabajo guardado sigue disponible en ambos modos. Esta opción no cambia ninguna suscripción real.")}</Text>
+    <Text style={s.caption}>{copy("Switching modes keeps your work. Choose Test Pro to reopen advanced bend drafts.", "Tus datos se conservan al cambiar de modo. Elige Pro de prueba para abrir los borradores de dobleces avanzados.")}</Text>
     {beta.persistenceError ? <Text accessibilityRole="alert" style={s.caption}>{copy("The mode works for this session, but could not be remembered for next time.", "El modo funciona en esta sesión, pero no se pudo guardar para la próxima vez.")}</Text> : null}
   </View>;
 }

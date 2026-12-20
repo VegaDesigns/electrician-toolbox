@@ -164,7 +164,7 @@ const checks = {
     await openPrevious(p);
     await failWrites(p, board);
     await input(p, 'Add task').fill('QA unsaved task');
-    await click(p, 'Add to Jobsite Lists');
+    await click(p, 'Add to Previous Job Board');
     await button(p, 'Retry').waitFor();
     assert.deepEqual(await read(p, board), previousBoard);
     assert.doesNotMatch(await p.locator('body').innerText(), /Task added/);

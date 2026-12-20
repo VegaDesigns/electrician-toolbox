@@ -10,14 +10,17 @@ import { FeedbackPressable as Pressable } from "../../components/FeedbackPressab
 import { ScreenHeader, ScreenTitle } from "../../components/ScreenHeader";
 import { defineStyles, Fonts, FontSize, Layout, Radius, Space, useAppTheme } from "../../theme";
 import { chooseBackupText, saveBackupFile } from "../../utils/backup/files";
-import { backupSummary, parseBackup, type ToolboxBackup } from "../../utils/backup/schema";
-import { captureUserBackup, replaceFromUserBackup } from "../../utils/backup/service";
+import { backupSummary, parseBackup, type BackupRecords, type ToolboxBackup } from "../../utils/backup/schema";
+import { captureReviewBaseline, captureUserBackup, replaceFromUserBackup } from "../../utils/backup/service";
+import { BackupReviewChangedError } from "../../utils/backup/transaction";
 
 export default function BackupScreen() {
   const { t, language, locale } = useI18n();
   const s = useStyles();
   const { theme: { colors } } = useAppTheme();
-  const [candidate, setCandidate] = useState<ToolboxBackup | null>(null);
+  const [review, setReview] = useState<{ candidate: ToolboxBackup; original: BackupRecords } | null>(null);
+  const candidate = review?.candidate;
+  const scroll = useRef<ScrollView>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -28,8 +31,15 @@ export default function BackupScreen() {
     if (busyRef.current) return;
     busyRef.current = true; setBusy(true); setError(""); setStatus("");
     try { await operation(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "The backup operation could not finish. Try again."); }
-    finally { busyRef.current = false; setBusy(false); }
+    catch (cause) {
+      if (cause instanceof BackupReviewChangedError) setReview(null);
+      setConfirmed(false);
+      setError(cause instanceof Error ? cause.message : "The backup operation could not finish. Try again.");
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+      scroll.current?.scrollTo({ y: 0, animated: false });
+    }
   }
   const exportBackup = () => run(async () => {
     const backup = await captureUserBackup(Constants.expoConfig?.version ?? "unknown");
@@ -41,21 +51,26 @@ export default function BackupScreen() {
     const text = await chooseBackupText();
     if (text === null) { setStatus("No backup selected. Your saved work is unchanged."); return; }
     const parsed = parseBackup(text);
-    setCandidate(parsed); setConfirmed(false);
+    const original = await captureReviewBaseline();
+    setReview({ candidate: parsed, original });
+    setConfirmed(false);
   });
   const restore = () => run(async () => {
-    if (!candidate || !confirmed) return;
-    await replaceFromUserBackup(candidate);
+    if (!review || !confirmed) return;
+    await replaceFromUserBackup(review.candidate, review.original);
     // The root boundary now remounts every screen and reloads saved data.
   });
-  function closeReview() { setCandidate(null); setConfirmed(false); setError(""); setStatus("Restore canceled. Your saved work is unchanged."); }
+  function closeReview() {
+    setReview(null); setConfirmed(false); setError(""); setStatus("Restore canceled. Your saved work is unchanged.");
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  }
 
   return <SafeAreaView style={s.safe} edges={["top", "bottom"]}>
     <ScreenHeader>
       <BackButton disabled={busy} accessibilityLabel={candidate ? "Cancel backup review" : "Back to settings"} onPress={() => candidate ? closeReview() : router.canGoBack() ? router.back() : router.replace("/settings")} />
       <ScreenTitle>{t(candidate ? "Review backup" : "Backup & restore")}</ScreenTitle>
     </ScreenHeader>
-    <ScrollView contentContainerStyle={s.content}>
+    <ScrollView ref={scroll} contentContainerStyle={s.content}>
       <Text style={s.intro}>{t(candidate ? "Nothing changes until you confirm below." : "Your work stays on this device. Save a backup you can restore if you change phones or reinstall the app.")}</Text>
       {error ? <View style={s.errorBox}><Text accessibilityRole="alert" style={s.errorText}>{localizeBackupError(error, language)}</Text></View> : null}
       {status ? <View style={s.notice}><Text accessibilityLiveRegion="polite" style={s.body}>{t(status)}</Text></View> : null}
@@ -66,18 +81,21 @@ export default function BackupScreen() {
           <Text style={s.heading}>{new Date(candidate.createdAt).toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" })}</Text>
           <Text style={s.muted}>{t("Created in app version")}{" "}{candidate.appVersion}</Text>
           <View style={s.rows}>
-            {[["Jobsite lists", summary.lists], ["Materials and notes", summary.items], ["Custom panel presets", summary.panelPresets], ["Saved calculations", summary.calculations], ["Favorite dictionary terms", summary.favoriteTerms]].map(([label, count]) =>
+            {[["Jobsite lists", summary.lists], ["Materials and notes", summary.items], ["Custom panel presets", summary.panelPresets],
+              ["Saved calculations", summary.calculations], ["Favorite dictionary terms", summary.favoriteTerms],
+              ["Previous board jobs", summary.legacyJobs], ["Previous board items", summary.legacyItems]].map(([label, count]) =>
               <View key={label} style={s.row}><Text style={s.rowLabel}>{t(String(label))}</Text><Text style={s.count}>{count}</Text></View>)}
           </View>
           <Text style={s.muted}>{t("Also restores Workpad preferences, bending setup and measurements, Wire Guide settings, dictionary recents, and appearance.")}</Text>
-          {summary.includesLegacy ? <Text style={s.muted}>{t("Retained previous Job Board:")}{" "}{summary.legacyItems} {t("items. These stay in the previous board, separate from Jobsite Lists.")}</Text> : null}
         </View>
         <View style={s.warning}>
           <Text style={s.warningTitle}>{t("Replace, not merge")}</Text>
+          {Object.values(candidate.records).every(record => record === null) &&
+            <Text style={s.warningTitle}>{t("This backup is empty. Restoring it clears all nine saved sections.")}</Text>}
           <Text style={s.warningText}>{t("This replaces the listed sections, even empty ones, and clears unfinished work. Quiz history, daily access and subscriptions stay separate. Export a copy first to keep your current work.")}</Text>
         </View>
         <Pressable accessibilityRole="checkbox" aria-checked={confirmed} accessibilityState={{ checked: confirmed, disabled: busy }} disabled={busy} onPress={() => setConfirmed(value => !value)} style={[s.confirm, confirmed && s.confirmSelected]}>
-          <Text style={s.check}>{confirmed ? "✓" : "□"}</Text><Text style={s.rowLabel}>{t("I understand this replaces my current saved work and clears unfinished drafts.")}</Text>
+          <Text aria-hidden style={s.check}>{confirmed ? "✓" : "□"}</Text><Text style={s.rowLabel}>{t("I understand this replaces my current saved work and clears unfinished drafts.")}</Text>
         </Pressable>
         <Pressable accessibilityRole="button" disabled={busy || !confirmed} accessibilityState={{ disabled: busy || !confirmed }} onPress={restore} style={[s.destructive, (busy || !confirmed) && s.disabled]}><Text style={s.destructiveText}>{t("Restore and replace")}</Text></Pressable>
         <Pressable accessibilityRole="button" disabled={busy} onPress={exportBackup} style={s.secondary}><Text style={s.secondaryText}>{t("Back up current work first")}</Text></Pressable>

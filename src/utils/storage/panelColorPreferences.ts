@@ -5,8 +5,14 @@ import {
   makeConductorColor,
   type PanelColorScheme,
 } from "../panelColors/phase";
-import { decodePanelPreferences, type PanelColorPreferences } from "../panelColors/presetValidation";
-export type { PanelColorPreferences } from "../panelColors/presetValidation";
+import {
+  decodePanelPreferences,
+  decodePanelPreferencesForReview,
+  mergePanelPreferences,
+  panelConfigurationLabel,
+  type PanelColorPreferences,
+} from "../panelColors/presetValidation";
+export { PanelPreferencesConflictError, type PanelColorPreferences } from "../panelColors/presetValidation";
 
 const STORAGE_KEY = "electrician-toolbox:panel-colors:v1";
 
@@ -17,13 +23,41 @@ export const DEFAULT_PANEL_COLOR_PREFERENCES: PanelColorPreferences = {
 
 export async function loadPanelColorPreferences(): Promise<PanelColorPreferences> {
   const raw = await AsyncStorage.getItem(STORAGE_KEY);
-  return raw ? decodePanelPreferences(raw) : DEFAULT_PANEL_COLOR_PREFERENCES;
+  return raw === null ? DEFAULT_PANEL_COLOR_PREFERENCES : decodePanelPreferences(raw);
 }
 
-export async function savePanelColorPreferences(
+/** The editor must check isPanelPresetValid before using any returned setup for a lookup. */
+export async function loadPanelColorPreferencesForReview(): Promise<PanelColorPreferences> {
+  const raw = await AsyncStorage.getItem(STORAGE_KEY);
+  return raw === null ? DEFAULT_PANEL_COLOR_PREFERENCES : decodePanelPreferencesForReview(raw);
+}
+
+let pendingSave = Promise.resolve();
+
+export function savePanelColorPreferences(
   preferences: PanelColorPreferences,
-): Promise<void> {
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(preferences));
+  previous?: PanelColorPreferences,
+  undo?: PanelColorScheme,
+  beforeWrite?: () => void,
+): Promise<PanelColorPreferences> {
+  const save = async () => {
+    const current = previous ? await loadPanelColorPreferencesForReview() : await loadPanelColorPreferences();
+    const next = previous
+      ? mergePanelPreferences(preferences, previous, current, undo)
+      : decodePanelPreferences(JSON.stringify(preferences));
+    const raw = JSON.stringify(next);
+    // A queued read or another tab may have delayed an entitlement-sensitive operation.
+    beforeWrite?.();
+    await AsyncStorage.setItem(STORAGE_KEY, raw);
+    return next;
+  };
+  // Serialize the whole read/compare/write, including across tabs where Web Locks are available.
+  if (typeof window !== "undefined" && window.isSecureContext && window.navigator?.locks) {
+    return window.navigator.locks.request(STORAGE_KEY, save);
+  }
+  const result = pendingSave.then(save);
+  pendingSave = result.then(() => {}, () => {});
+  return result;
 }
 
 export function createCustomPanelScheme(input: {
@@ -43,9 +77,7 @@ export function createCustomPanelScheme(input: {
     name: input.name.trim(),
     panelLabel: input.panelLabel?.trim() || undefined,
     voltageSystem: input.voltageSystem,
-    configurationLabel: isSinglePhase
-      ? "1Ø • Standard branch panel"
-      : `${input.voltageSystem.includes("Y/") ? "3Ø wye" : input.voltageSystem.includes("Δ") ? "3Ø delta" : "3Ø"} • Standard branch panel`,
+    configurationLabel: panelConfigurationLabel(input.panelType, input.voltageSystem),
     phaseOrder: isSinglePhase ? ["L1", "L2"] : ["A", "B", "C"],
     colors: isSinglePhase
       ? {

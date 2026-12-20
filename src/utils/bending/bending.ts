@@ -74,29 +74,63 @@ export function initialDraft(bend: Bend): Draft {
   };
 }
 export function parseInches(raw: string): number | null {
-  const value = raw.trim().replace(/[″"]/g, "").trim();
+  // A unit may only follow a complete measurement. Never turn 6″5 into 65.
+  const value = raw.trim().replace(/[″"]$/, "").trim();
   if (/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value)) {
     const n = Number(value);
     return n <= 12000 ? n : null;
   }
-  const m = value.match(/^(?:(\d+)[ -]+)?(\d+)\/(\d+)$/);
-  if (!m || Number(m[3]) === 0) return null;
-  const n = Number(m[1] ?? 0) + Number(m[2]) / Number(m[3]);
+  const m = value.match(/^(?:(\d+)(?: +|-))?(\d+)\/(\d+)$/);
+  if (!m) return null;
+  const whole = Number(m[1] ?? 0), top = Number(m[2]), bottom = Number(m[3]);
+  if (![whole, top, bottom].every(Number.isSafeInteger) || top <= 0 || top >= bottom) return null;
+  const n = whole + top / bottom;
   return n <= 12000 ? n : null;
 }
 function gcd(a: number, b: number): number {
   return b ? gcd(b, a % b) : a;
 }
+// Round halves away from zero. Allow for binary multiplication error (e.g.
+// 5.3125 × 1.4) and subtraction of a shoe deduction of up to 48 inches.
+export function tapeInches(n: number, precision: Precision): number {
+  const ticks = Math.abs(n) * precision;
+  const low = Math.floor(ticks);
+  const tolerance = 4 * Number.EPSILON * Math.max(48 * precision, ticks);
+  return Math.sign(n) * (ticks - low >= 0.5 - tolerance ? low + 1 : low) / precision;
+}
 export function inches(n: number, precision: Precision = 16): string {
   if (!Number.isFinite(n)) return "—";
-  const units = Math.round(Math.abs(n) * precision);
+  const units = Math.abs(tapeInches(n, precision)) * precision;
   const whole = Math.floor(units / precision),
     part = units % precision;
   const d = gcd(part, precision);
   return `${n < 0 ? "−" : ""}${whole || !part ? whole : ""}${whole && part ? " " : ""}${part ? `${part / d}/${precision / d}` : ""}″`;
 }
-export const isRounded = (n: number, precision: Precision) =>
-  Math.abs(n - Math.round(n * precision) / precision) > 1e-7;
+const differs = (a: number, b: number) => Math.abs(a - b) > 4 * Number.EPSILON * Math.max(48, Math.abs(a), Math.abs(b));
+export const isRounded = (n: number, precision: Precision) => differs(n, tapeInches(n, precision));
+export function tapeText(raw: number, displayed: number, precision: Precision): string {
+  return `${differs(raw, displayed) ? "≈ " : ""}${inches(displayed, precision)}`;
+}
+
+// Deductions are persisted as numbers. Restore an exact, editable value even
+// when the current tape setting is coarser than the shoe's take-up.
+export function formatDeduction(n: number): string {
+  if (Number.isInteger(n * 32)) return inches(n, 32).slice(0, -1);
+  const text = String(n);
+  if (text.includes("e-")) {
+    const [digits, exponent] = text.split("e-");
+    return "0." + "0".repeat(Number(exponent) - 1) + digits.replace(".", "");
+  }
+  if (text.length > 12) {
+    const whole = Math.floor(n);
+    for (let denominator = 2; denominator <= 999; denominator++) {
+      const numerator = Math.round((n - whole) * denominator);
+      if (whole + numerator / denominator === n)
+        return `${whole ? whole + " " : ""}${numerator}/${denominator}`;
+    }
+  }
+  return text;
+}
 
 // Tape precision governs the output. Never make two different entered values
 // look identical just because they would round to the same tape mark.
@@ -126,7 +160,19 @@ export interface Mark {
   angle: number;
   align: string;
 }
+export interface TapeLayout {
+  marks: Mark[];
+  value: number;
+  gaps: number[];
+  shrink?: number;
+}
 export interface Result {
+  // Keep raw geometry separate from the working tape layout.
+  tape: TapeLayout;
+  heightText: string;
+  deductionText: string;
+  rollText: string;
+  bridgeText: string;
   value: number;
   label: string;
   marks: Mark[];
@@ -148,6 +194,21 @@ export interface Result {
 }
 export type Calculation =
   { result: Result; error?: never } | { error: string; result?: never };
+
+// Round each independently measured quantity once. Reuse each tape gap on
+// both sides of a saddle. Sums of binary tape fractions are exact here.
+function completeLayout(r: Omit<Result, "tape">, precision: Precision, centerOnTape?: number): Calculation {
+  const q = (n: number) => tapeInches(n, precision);
+  const gaps = r.gaps.map(q);
+  const shrink = r.shrink === undefined ? undefined : q(r.shrink);
+  let at = centerOnTape === undefined ? q(r.marks[0].at) : centerOnTape - gaps[0];
+  const marks = r.marks.map((mark, i) => {
+    if (i > 0) at += gaps[i - 1];
+    return { ...mark, at };
+  });
+  return { result: { ...r, tape: { marks, gaps, value: q(r.value), shrink } } };
+}
+
 export function calculate(
   bend: Bend,
   draft: Draft,
@@ -167,12 +228,17 @@ export function calculate(
     return { error: "Choose a supported bend angle." };
   if (bend !== "back" && (height === null || height <= 0))
     return { error: "Enter a height greater than zero, in inches." };
-  const location = draft.location.trim() ? parseInches(draft.location) : null;
-  if (draft.location.trim() && location === null)
+  const placement = bend === "stub" || bend === "back" ? "" : draft.location.trim();
+  const location = placement ? parseInches(placement) : null;
+  if (placement && location === null)
     return {
       error: "Check the mark location. Use inches, such as 24 or 24 1/2.",
     };
-  const r: Result = {
+  const r: Omit<Result, "tape"> = {
+    heightText: inputInches(draft.height, precision),
+    deductionText: inputInches(formatDeduction(deduction), precision),
+    rollText: inputInches(draft.roll, precision),
+    bridgeText: inputInches(draft.bridge, precision),
     value: 0,
     label: "Distance between marks",
     marks: [],
@@ -200,7 +266,7 @@ export function calculate(
       };
     if (r.height <= deduction)
       return {
-        error: `Height must exceed the ${f(deduction)} deduction. Check the bender's minimum stub length.`,
+        error: `Height must exceed the ${r.deductionText} deduction. Check the bender's minimum stub length.`,
       };
     r.value = r.height - deduction;
     r.label = "Mark from the end";
@@ -209,12 +275,12 @@ export function calculate(
     r.origin = "Starting end";
     r.marks = [{ label: "Bend mark", at: r.value, angle: 90, align: "Arrow" }];
     r.steps = [
-      `Measure ${f(r.height)} from the end you want to turn up.`,
-      `Come back ${f(deduction)} toward that end. Your bend mark is ${f(r.value)} from the end.`,
+      `Measure ${r.heightText} from the end you want to turn up.`,
+      `Come back ${r.deductionText} toward that end. Your bend mark is ${tapeText(r.value, tapeInches(r.value, precision), precision)} from the end.`,
       "Align the arrow with the bend mark; face the hook toward the short end.",
       "Bend and check for a resting 90° after springback. Verify finished height to the outside back of the pipe.",
     ];
-    return { result: r };
+    return completeLayout(r, precision);
   }
   if (bend === "back") {
     if (span === null || span <= 0)
@@ -234,7 +300,7 @@ export function calculate(
     r.warnings.push(
       "No deduction is applied with this star method. Confirm the shoe fits between bends; this is not a cut-length calculation.",
     );
-    return { result: r };
+    return completeLayout(r, precision);
   }
   if (bend === "saddle3") {
     const center = draft.center,
@@ -242,6 +308,8 @@ export function calculate(
     const gap = r.height * factor,
       correction = r.height * (center === 45 ? 3 / 16 : 1 / 4);
     const middle = location === null ? gap : location + correction;
+    const centerOnTape = location === null ? tapeInches(gap, precision)
+      : tapeInches(location, precision) + tapeInches(correction, precision);
     if (middle < gap)
       return {
         error:
@@ -280,16 +348,16 @@ export function calculate(
     r.method = "Klein saddle field method";
     r.steps = [
       location === null
-        ? "Choose the saddle center location. For a known obstruction location, enter its distance under Mark location."
-        : `Add the ${f(correction)} center-location correction to ${f(location)}: center mark ${f(middle)}.`,
+        ? "Choose the saddle center location. To use a measured distance, select Add obstacle center."
+        : `Add the ${f(correction)} center-location correction to ${f(location)}: center mark ${f(centerOnTape)}.`,
       `Place a return mark ${f(gap)} on each side of the center mark.`,
       `Use the bender's matching ${center}° center notch at the center mark; bend the center first to ${center}°.`,
-      `Use the arrow for both ${center / 2}° return bends in the opposite direction to the center bend. Keep all bends in one plane.`,
+      `Use the arrow for both ${center / 2}° returns with the hook toward the center bend. Bend opposite the center in the same plane.`,
     ];
     r.warnings.push(
       "Use the matching saddle center notch, not the arrow for the middle bend. Height and spacing are field estimates; allow clearance and verify the fit.",
     );
-    return { result: r };
+    return completeLayout(r, precision, centerOnTape);
   }
   if (bend === "rolling" && (roll === null || roll <= 0))
     return { error: "Enter a sideways travel greater than zero." };
@@ -324,7 +392,7 @@ export function calculate(
       ? "Choose the first mark's location to suit the job. No end distance is assumed."
       : `Place the first mark ${f(base)} from your starting end.`,
     `Place the second mark ${f(gap)} from the first.`,
-    `Align the arrow at each mark. Make two ${draft.angle}° bends in opposite directions, rotating the pipe 180° between bends.`,
+    `Align the arrow on mark 1 with the hook facing away from mark 2. Rotate the pipe 180° between the two ${draft.angle}° bends.`,
     "Check that the legs are parallel and the offset fits after springback.",
   ];
   if (bend === "rolling") {
@@ -333,7 +401,7 @@ export function calculate(
       `Combine rise and sideways travel: true offset ${f(trueHeight)}. Work in a plane ${r.rollAngle.toFixed(1)}° from vertical toward the sideways travel.`,
     );
     r.warnings.push(
-      "The pipe side view is in the bending plane. The end-view inset shows rise and sideways travel; mirror the roll direction to suit the job.",
+      "Side view is in the bending plane. Mirror sideways travel to suit the job.",
     );
   }
   if (bend === "saddle4") {
@@ -356,7 +424,7 @@ export function calculate(
     r.steps = [
       r.steps[0],
       `Marks 1–2: ${f(gap)}. Marks 2–3: your ${f(r.bridge)} bridge-mark spacing. Marks 3–4: ${f(gap)}.`,
-      `Form the first two marks as a ${draft.angle}° offset, then the last two as a returning offset. Bend directions along the pipe: up, level, down, level.`,
+      `Make two ${draft.angle}° offsets. Rotate the pipe 180° before bending marks 2 and 4. The bends go up, level, down, then level.`,
       "Keep all four bends in one plane and check clearance before final installation.",
     ];
     r.warnings.push(
@@ -372,5 +440,5 @@ export function calculate(
     r.warnings.push(
       "Close bend marks: check that the bender can seat without overlapping the previous bend.",
     );
-  return { result: r };
+  return completeLayout(r, precision);
 }

@@ -15,7 +15,7 @@ export function ConductorEnd({ color, size }: { color: string; size: number }) {
   const jacket = `jacket${id}`;
   const copper = `copper${id}`;
   return (
-    <Svg width={size} height={size} viewBox="0 0 100 100" accessible={false} aria-hidden>
+    <Svg width={size} height={size} viewBox="0 0 100 100" aria-hidden>
       <Defs>
         <LinearGradient id={jacket} x1="25%" y1="0%" x2="75%" y2="100%">
           <Stop offset="0" stopColor={metal.colorF1F4F5} stopOpacity={0.55} />

@@ -90,6 +90,8 @@ test("saddle guide emphasizes the center notch before both returns", () => {
     assert.ok(content.steps[2].instruction.includes(center + "° center notch"));
     assert.deepEqual(content.steps[3].marks, [0]);
     assert.deepEqual(content.steps[4].marks, [2]);
+    for (const step of content.steps.slice(3, 5))
+      assert.match(step.instruction, /hook toward the center/);
     assert.deepEqual(content.steps[2].formed, [1]);
   }
 });
@@ -100,6 +102,30 @@ test("back-to-back presentation never treats the star mark as a tip deduction", 
   assert.match(content.marking, /not the pipe tip/);
   assert.match(content.notice, /no deduction/);
   assert.match(content.summaryLabel, /Outside back to star/);
+  for (const step of content.steps) {
+    const target = Number(step.formed.includes(0));
+    const angle = backPreviewGeometry(target).angle;
+    assert.equal(angle, ["Bend", "Check"].includes(step.label) ? Math.PI / 2 : 0, step.label);
+  }
+});
+test("four-point guide rotates before each second bend and uses the working tape positions", () => {
+  const r = calculate("saddle4", {
+    ...initialDraft("saddle4"), angle: 45, height: "5 1/16", location: "20 1/16", bridge: "6 1/16",
+  }, 6, "field", 8).result!;
+  const content = bendPresentation("saddle4", r, 8);
+  assert.equal(content.value, "≈ 7 1/8″");
+  assert.deepEqual(content.positions, ["≈ 20 1/8″", "≈ 27 1/4″", "≈ 33 3/8″", "≈ 40 1/2″"]);
+  assert.equal(content.steps[1].instruction, r.steps[1]);
+  for (const index of [3, 5]) {
+    const step = content.steps[index];
+    assert.match(step.instruction, /^Rotate .*180°.*bend 45°/);
+    assert.equal(step.formed.length, index - 1);
+  }
+});
+test("rolling checks preserve positive travel finer than the tape division", () => {
+  const r = calculate("rolling", { ...initialDraft("rolling"), roll: "0.02" }, 6, "field", 16).result!;
+  assert.match(bendPresentation("rolling", r, 16).finished, /0\.02″ of sideways travel/);
+  assert.doesNotMatch(r.warnings.join(" "), /inset/);
 });
 test("rolling guide keeps true-offset and plane information; close bends keep a warning", () => {
   const r = calculate(
@@ -122,9 +148,23 @@ test("offset guide separates both bends and the pipe rotation", () => {
   const guide = bendPresentation("offset", r, 16).steps;
   assert.deepEqual(guide.map(s => s.label), ["Place", "Space", "Bend 1", "Flip", "Bend 2", "Check"]);
   assert.deepEqual(guide[2].formed, [0]);
+  assert.match(guide[2].instruction, /hook away from mark 2/);
   assert.deepEqual(guide[3].formed, [0]);
   assert.equal(guide[3].flip, true);
   assert.deepEqual(guide[4].formed, [0, 1]);
+});
+test("every guided Check returns to the same viewpoint and shape as Finished", () => {
+  for (const bend of ["offset", "box", "rolling", "saddle3", "saddle4"] as const) {
+    for (const angle of ANGLES) {
+      const r = calculate(bend, { ...initialDraft(bend), angle }, 6, "field", 16).result!;
+      const check = bendPresentation(bend, r, 16).steps.at(-1)!;
+      assert.equal(check.label, "Check");
+      const targets = r.marks.map((_, i) => Number(check.formed.includes(i)));
+      const actual = guideGeometry(bend, r.angle, targets, Number(check.flip));
+      const expected = guideGeometry(bend, r.angle, r.marks.map(() => 1));
+      assert.deepEqual(actual, expected);
+    }
+  }
 });
 test("guided pipe remains in the stage through every transition and keeps the active material mark fixed", () => {
   for (const bend of ["offset", "box", "rolling", "saddle3", "saddle4"] as const) {

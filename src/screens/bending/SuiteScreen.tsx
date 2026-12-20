@@ -5,21 +5,21 @@ import { IconButton } from "../../components/IconButton";
 import { ScreenHeader, ScreenTitle } from "../../components/ScreenHeader";
 import { returnHome } from "../../utils/navigation";
 import { useStoredValue } from "../../hooks/useStoredValue";
-import { benderPreferences } from "../../state/preferenceStores";
+import { benderPreferences, getBenderDeductionRepair, type BenderDeductionRepair } from "../../state/preferenceStores";
 import { StorageStatus } from "../../components/StorageStatus";
-import { BENDER_SIZES as sizes, type BenderSettings as Settings } from "../../utils/bending/setup";
+import { BENDER_SIZES as sizes, isCurrentBenderEdit, updateBenderSettings, type BenderSettings as Settings, type BenderSetup } from "../../utils/bending/setup";
 import { FeedbackPressable as Pressable } from "../../components/FeedbackPressable";
 import { BackButton } from "../../components/BackButton";
 import { ProBadge } from "../../components/ProBadge";
 import { Space, useAppTheme } from "../../theme";
 import { BendArtwork, BendGlyph } from "./BendArtwork";
 import React, { useEffect, useRef, useState } from "react";
-import { KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, Text, View } from "react-native";
+import { KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import {
   SafeAreaView,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
-import * as Clipboard from "expo-clipboard";
+import { copyText } from "../../utils/copyText";
 import {
   ANGLES,
   BENDS,
@@ -27,16 +27,35 @@ import {
   Draft,
   Field,
   Precision,
+  type Result,
   calculate,
+  formatDeduction,
   inches,
   inputInches,
   parseInches,
+  tapeText,
 } from "../../utils/bending/bending";
 import { fitForDraft } from "../../utils/bending/feasibility";
 import { BendPreview } from "./BendPreview";
+import { OffsetMarks } from "./OffsetMarks";
 import { StubPreview } from "./StubPreview";
 import { useStyles as useS } from "./suiteStyles";
 import { useBetaAccess } from "../../beta";
+
+type MeasurementEdit = {
+  bend: Bend;
+  field: Field | "deduction";
+  label: string;
+  initial: string;
+  setup: BenderSetup;
+  repair?: BenderDeductionRepair;
+};
+const isAdvanced = (bend: Bend) => bend !== "stub" && bend !== "offset";
+// Includes the header, full-size controls, a wrapped Spanish title and the
+// summary. Only the decorative header art can give up space on short screens.
+const formHeight: Record<Bend, number> = {
+  stub: 400, back: 400, offset: 500, saddle3: 525, saddle4: 565, rolling: 570, box: 575,
+};
 
 function Button({
   label,
@@ -77,12 +96,60 @@ function Button({
     </Pressable>
   );
 }
+function SetupRecovery({ onRepair }: { onRepair: (correction: BenderDeductionRepair) => void }) {
+  const { t } = useMeasurementI18n();
+  const s = useS();
+  const [repair, setRepair] = useState<BenderDeductionRepair | null>(null);
+  useEffect(() => {
+    let active = true;
+    void getBenderDeductionRepair().then(value => { if (active) setRepair(value); });
+    return () => { active = false; };
+  }, []);
+  return <ScrollView contentContainerStyle={[s.body, s.recovery]}>
+    {repair && <>
+      <Text style={s.text}>{sizes[repair.size].name} EMT</Text>
+      <Text style={s.muted}>{t("Enter the deduction stamped on your bender to recover this setup. Your other measurements will stay the same.")}</Text>
+      <Button primary label="Confirm bender deduction" onPress={() => onRepair(repair)} />
+    </>}
+    <Text style={s.muted}>{t("If loading still fails, check your backup in Settings. Restoring a backup replaces all saved sections.")}</Text>
+  </ScrollView>;
+}
+
+// Keyed by the displayed layout. A dismissed offer keeps the step and view.
+// A changed layout starts fresh, even if an old clipboard write finishes later.
+function LayoutPreview({ bend, result, precision, copy, onGuideOpen, onHelp }: {
+  bend: Bend; result: Result; precision: Precision; copy: () => Promise<void>;
+  onGuideOpen: (y: number) => void; onHelp: () => void;
+}) {
+  const { t } = useMeasurementI18n();
+  const s = useS();
+  const [finished, setFinished] = useState(false);
+  const [feedback, setFeedback] = useState<"copied" | "failed" | null>(null);
+  useEffect(() => {
+    if (feedback !== "copied") return;
+    const timer = setTimeout(() => setFeedback(null), 2200);
+    return () => clearTimeout(timer);
+  }, [feedback]);
+  const onCopy = async () => {
+    try {
+      await copy();
+      setFeedback("copied");
+    } catch { setFeedback("failed"); }
+  };
+  const props = { result, precision, finished, onFinishedChange: setFinished, copied: feedback === "copied", onCopy, onGuideOpen, onHelp };
+  return <>
+    {feedback === "failed" && <Text accessibilityRole="alert" style={s.error}>{t("Could not copy. Please try again.")}</Text>}
+    {bend === "stub" ? <StubPreview {...props} /> : <BendPreview {...props} bend={bend} />}
+  </>;
+}
+
 export default function SuiteScreen() {
   const beta = useBetaAccess();
   const { t } = useMeasurementI18n();
   const s = useS();
 
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const { theme: { colors }, reduceMotion } = useAppTheme();
   const scroll = useRef<ScrollView>(null);
   const resultTop = useRef(0);
@@ -92,23 +159,26 @@ export default function SuiteScreen() {
   }
   const stored = useStoredValue(benderPreferences);
   const { bend: storedBend, drafts, settings } = stored.value;
-  const bend: Bend = beta.restricted && !beta.isPro && storedBend !== "stub" && storedBend !== "offset" ? "stub" : storedBend;
+  const advancedSaved = beta.restricted && isAdvanced(storedBend);
+  const checking = advancedSaved && !beta.ready;
+  const bend: Bend = advancedSaved && (!beta.ready || !beta.isPro) ? "stub" : storedBend;
   const setBend = (bend: Bend) => {
-    if (bend !== "stub" && bend !== "offset" && !beta.requirePro("Advanced bends", "/bending")) return;
+    if (isAdvanced(bend) && !beta.requirePro("Advanced bends", "/bending", { bend })) return;
+    if (bend === storedBend) return;
     void stored.setValue(v => ({ ...v, bend }));
   };
-  const setSettings = (change: (value: Settings) => Settings) => { void stored.setValue(v => ({ ...v, settings: change(v.settings) })); };
-  const setDrafts = (change: (value: Record<Bend, Draft>) => Record<Bend, Draft>) => { void stored.setValue(v => ({ ...v, drafts: change(v.drafts) })); };
-  const [finished, setFinished] = useState(false),
-    [sheet, setSheet] = useState<
+  const [sheet, setSheet] = useState<
       "bends" | "settings" | "help" | "input" | null
     >(null),
-    [editing, setEditing] = useState<Field | "deduction">("height"),
-    [text, setText] = useState(""),
+    [edit, setEdit] = useState<MeasurementEdit | null>(null),
+    [repairing, setRepairing] = useState(false),
     [inputError, setInputError] = useState(""),
-    [feedbackError, setFeedbackError] = useState(""),
-    [referenceError, setReferenceError] = useState(""),
-    [copied, setCopied] = useState(false);
+    [referenceError, setReferenceError] = useState("");
+  const repairInProgress = useRef(false);
+  const loadFailed = stored.error === "load" && !stored.loading;
+  // Keep the original target and the typed number together through store refreshes.
+  const visibleBend = stored.ready && !checking ? bend : null;
+  const editChanged = !!edit && (edit.repair ? !loadFailed : !isCurrentBenderEdit(edit, visibleBend, stored.value));
   const draft = drafts[bend],
     calc = calculate(
       bend,
@@ -122,32 +192,42 @@ export default function SuiteScreen() {
   const strongFitWarning = fit?.issues.some(i => i.blocksLayout || i.title === "Likely too tight for the bender" || i.title === "Tight back-to-back bends") ?? false;
   const layoutBlocked = fit?.issues.some(i => i.blocksLayout) ?? false;
   // Only a displayable result can reach the preview, clipboard or Help steps.
-  const r = layoutBlocked ? undefined : calc.result;
-  const f = (n: number) => inches(n, settings.precision);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 2200);
-    return () => clearTimeout(timer);
-  }, [copied]);
+  const r = layoutBlocked || !stored.ready || checking ? undefined : calc.result;
+  const estimate = r?.shrink !== undefined && r.tape.shrink !== undefined
+    ? t(`\nEstimated ${bend === "saddle3" ? "center-location correction" : "shrink"}: ${tapeText(r.shrink, r.tape.shrink, settings.precision)}`)
+    : "";
+  const method = t(bend === "back" ? "Star method" : bend === "saddle3" ? "Saddle method"
+    : bend !== "stub" && settings.method === "geometry" ? "Ideal geometry" : "Field method");
+  const context = `${method} · 1/${settings.precision}″`;
+  const markHeading = t(bend === "back" ? "FROM THE OUTSIDE BACK OF THE FIRST 90" : "MARKS FROM THE STARTING END");
+  const markRows = !r || r.relative ? [] : r.tape.marks.map((mark, i) =>
+    `${t(mark.label)}: ${tapeText(r.marks[i].at, mark.at, settings.precision)} · ${t(mark.align)} · ${mark.angle}°`);
+  const shortReminder = bend === "box" && fit?.issues.length === 1 &&
+    fit.issues[0].title === "Check room for the bender" && fit.suggestedAngle === undefined;
+  const usableHeight = height - insets.top - insets.bottom;
+  const offsetMarks = r && !r.relative && r.tape.marks.length === 2 ? r : null;
+  const artHeight = usableHeight - formHeight[bend] - (height >= 700 ? 32 : 0) - (offsetMarks ? 52 : 0);
   const previewKey = `${bend}:${JSON.stringify(draft)}:${settings.deduction}:${settings.method}:${settings.precision}:${settings.size}`;
   function applySettings(change: Partial<Settings>) {
-    setSettings(v => ({ ...v, ...change })); setFinished(false); setCopied(false);
+    void stored.setValue(v => ({ ...v, settings: updateBenderSettings(v.settings, change) }));
   }
-  function update(change: Partial<Draft>) {
-    setFinished(false);
-    setDrafts((v) => ({ ...v, [bend]: { ...v[bend], ...change } }));
-    setCopied(false);
+  function update(change: Partial<Draft>, target: Bend = bend) {
+    void stored.setValue(v => ({ ...v, drafts: { ...v.drafts, [target]: { ...v.drafts[target], ...change } } }));
   }
-  function openInput(field: Field | "deduction") {
-    setEditing(field);
-    setText(field === "deduction" ? String(settings.deduction) : draft[field]);
+  function openInput(field: Field | "deduction", correction?: BenderDeductionRepair) {
+    const initial = correction ? "" : field === "deduction" ? formatDeduction(settings.deduction) : draft[field];
+    const label = correction ? `${sizes[correction.size].name} EMT · ${t(labels[field])}` : labels[field];
+    setEdit({ field, label, initial, bend, setup: stored.value, repair: correction });
     setInputError("");
     setSheet("input");
   }
-  function done(value: string) {
+  async function done(value: string) {
+    if (!edit || editChanged || repairInProgress.current) return;
+    if (!edit.repair && !isCurrentBenderEdit(edit, visibleBend, benderPreferences.getSnapshot().value)) return;
+    const editing = edit.field;
     const n = parseInches(value);
     if (editing === "location" && !value.trim()) {
-      update({ location: "" });
+      update({ location: "" }, edit.bend);
       setSheet(null);
       return;
     }
@@ -162,8 +242,18 @@ export default function SuiteScreen() {
       );
       return;
     }
-    if (editing === "deduction") applySettings({ deduction: n });
-    else update({ [editing]: value.trim() });
+    if (edit.repair) {
+      repairInProgress.current = true;
+      setRepairing(true);
+      const saved = await edit.repair.save(n);
+      repairInProgress.current = false;
+      setRepairing(false);
+      if (!saved) {
+        setInputError("Could not verify the correction. Retry loading before entering it again.");
+        return;
+      }
+    } else if (editing === "deduction") applySettings({ deduction: n });
+    else update({ [editing]: value.trim() }, edit.bend);
     setSheet(null);
   }
   const labels: Record<Field | "deduction", string> = {
@@ -200,15 +290,15 @@ export default function SuiteScreen() {
   }
   async function copy() {
     if (!r) return;
-    setFeedbackError("");
-    try {
-      await Clipboard.setStringAsync(
-        `${t(b.title)} · ${sizes[settings.size].name} EMT\n${t(r.label)}: ${f(r.value)}\n${t(r.origin)}\n${r.steps.map(t).join("\n")}\n${[...r.warnings.map(t), ...(fit?.issues.map(i => `${t(i.title)}: ${t(i.message)}`) ?? [])].join("\n")}\n${t(r.method)}. ${t(`Nearest 1/${settings.precision} inch. Verify with your bender.`)}`,
-      );
-      setCopied(true);
-    } catch {
-      setFeedbackError("Could not copy. Please try again.");
-    }
+    const copied = await copyText([
+      `${t(b.title)} · ${sizes[settings.size].name} EMT`, context,
+      `${t(r.label)}: ${tapeText(r.value, r.tape.value, settings.precision)}`, t(r.origin),
+      ...(markRows.length ? [markHeading, ...markRows] : []),
+      ...r.steps.map(t), ...(estimate ? [estimate.trim()] : []), ...r.warnings.map(t),
+      ...(fit?.issues.map(i => `${t(i.title)}: ${t(i.message)}`) ?? []),
+      `${t(r.method)}. ${t(`Nearest 1/${settings.precision} inch. Verify with your bender.`)}`,
+    ].join("\n"));
+    if (!copied) throw new Error("Clipboard unavailable");
   }
   function openGuide(url: string) {
     setReferenceError("");
@@ -224,19 +314,17 @@ export default function SuiteScreen() {
         <BackButton accessibilityLabel={t("Return to toolbox home")}
           onPress={() => returnHome()} />
         <ScreenTitle>{t("Bending Suite")}</ScreenTitle>
-        <IconButton icon="settings" label={t("Bender settings")} disabled={!stored.ready} onPress={() => setSheet("settings")} />
+        <IconButton icon="settings" label={t("Bender settings")} disabled={!stored.ready || checking} onPress={() => setSheet("settings")} />
       </ScreenHeader>
       <StorageStatus state={stored} onRetry={stored.retry} label={t("Bender setup")} />
-      {stored.ready && <ScrollView
+      {loadFailed && <SetupRecovery onRepair={correction => openInput("deduction", correction)} />}
+      {stored.ready && checking && <Text style={[s.body, s.muted]}>{t("Checking subscription…")}</Text>}
+      {stored.ready && !checking && <ScrollView
         ref={scroll}
         contentContainerStyle={s.body}
         keyboardShouldPersistTaps="handled"
       >
-        {feedbackError ? (
-          <Text accessibilityRole="alert" style={s.error}>
-            {t(feedbackError)}
-          </Text>
-        ) : null}
+        {advancedSaved && !beta.isPro && <Text style={s.muted}>{t("Pro drafts stay saved. Reopen them with Pro.")}</Text>}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t(`Change bend type, currently ${b.title}`)}
@@ -247,8 +335,9 @@ export default function SuiteScreen() {
           <Text style={s.bendTitle}>{t(b.title)}</Text>
           <AppIcon name="down" size={19} color={colors.primary} />
         </Pressable>
-        {r && !strongFitWarning && <BendArtwork bend={bend} size={settings.size} angle={r.angle}
+        {r && !strongFitWarning && artHeight >= 72 && <BendArtwork bend={bend} size={settings.size} angle={r.angle}
           rise={bend === "back" ? r.span : bend === "rolling" ? Math.hypot(r.height, r.roll) : r.height}
+          maxHeight={artHeight} target={bend === "rolling" ? undefined : bend === "back" ? inputInches(draft.span, settings.precision) : r.heightText}
           precision={settings.precision} />}
         <View>
           <Pressable
@@ -265,7 +354,7 @@ export default function SuiteScreen() {
           {bend === "rolling" && tile("roll")}
           {bend === "saddle4" && tile("bridge")}
           {bend === "saddle4" && (
-            <Text style={[s.muted, s.bridgeHint]}>{t("Bridge = distance between marks 2 and 3, not the clear width of the obstacle. Allow room for the bends.")}</Text>
+            <Text style={[s.muted, s.bridgeHint]}>{t("Between marks 2 and 3, not the clear opening.")}</Text>
           )}
           {!["stub", "back"].includes(bend) && (
             <View style={s.angle}>
@@ -291,7 +380,10 @@ export default function SuiteScreen() {
             </View>
           )}
           {!["stub", "back"].includes(bend) && (
-            draft.location ? (
+            offsetMarks ? (
+              <OffsetMarks result={offsetMarks} precision={settings.precision} location={draft.location}
+                onEdit={() => openInput("location")} />
+            ) : draft.location ? (
               <View style={s.savedLocation}>
                 <Text style={[s.text, s.grow]}>
                   {t(`${labels.location}: ${inputInches(draft.location, settings.precision)}`)}
@@ -306,51 +398,40 @@ export default function SuiteScreen() {
               <Pressable accessibilityRole="button" accessibilityLabel={t(`Add ${labels.location}, optional`)}
                 onPress={() => openInput("location")}
                 style={({ pressed }) => [s.locationButton, { opacity: pressed ? 0.7 : 1 }]}>
-                <Text style={s.locationIcon}>＋</Text>
-                <Text style={s.locationText}>{t(`Add ${bend === "saddle3" ? "obstacle center" : "first mark"}`)}</Text>
-                <Text style={s.muted}>{t("optional")}</Text>
+                {bend === "saddle3" ? <>
+                  <Text style={s.locationIcon}>＋</Text>
+                  <Text style={s.locationText}>{t("Add obstacle center")}</Text>
+                  <Text style={s.muted}>{t("optional")}</Text>
+                </> : <>
+                  <Text style={s.fieldLabel}>{t(labels.location)}</Text>
+                  <Text style={s.label}>＋ {t("Add")}</Text>
+                </>}
               </Pressable>
             )
           )}
         </View>
-        {fit && fit.issues.length > 0 && <View style={[s.fitWarning, !strongFitWarning && s.fitReminder]} accessibilityRole="alert">
+        {shortReminder && fit && <Pressable accessibilityRole="button" accessibilityLabel={t("How this is checked")}
+          accessibilityHint={t(fit.issues[0].message)} style={[s.row, s.clearance]} onPress={() => setSheet("help")}>
+          <Text style={[s.label, s.grow]}>{t(fit.issues[0].title)}</Text>
+          <AppIcon name="right" size={17} color={colors.primary} />
+        </Pressable>}
+        {!shortReminder && fit && fit.issues.length > 0 && <View style={[s.fitWarning, !strongFitWarning && s.fitReminder]} accessibilityRole="alert">
           {fit.issues.map(issue => <View key={issue.title} style={{ gap: Space.xxs }}>
             <Text style={s.label}>{t(issue.title)}</Text><Text style={s.fitBody}>{t(issue.message)}</Text>
           </View>)}
           {strongFitWarning && <Text style={s.muted}>{t("Reference shoe only. Match your actual bender; clearance can require more room.")}</Text>}
           {layoutBlocked && <Button label={t("Change precision")} onPress={() => setSheet("settings")} />}
           {fit.suggestedAngle !== undefined && <Button label={t(`Try ${fit.suggestedAngle}° · more spacing`)}
-            onPress={() => { update({ angle: fit.suggestedAngle! }); setFinished(false); }} />}
+            onPress={() => update({ angle: fit.suggestedAngle! })} />}
           <Pressable accessibilityRole="button" onPress={() => setSheet("help")} style={s.locationEdit}>
             <Text style={s.label}>{t("How this is checked")}</Text>
           </Pressable>
         </View>}
+        {r && <Text style={[s.muted, s.method]}>{context}</Text>}
         {!layoutBlocked && <View onLayout={e => { resultTop.current = e.nativeEvent.layout.y; }}>
-          {r && bend === "stub" ? (
-            <StubPreview
-              key={previewKey}
-              result={r}
-              precision={settings.precision}
-              finished={finished}
-              onFinishedChange={setFinished}
-              copied={copied}
-              onCopy={copy}
-              onGuideOpen={revealGuide}
-              onHelp={() => setSheet("help")}
-            />
-          ) : r ? (
-            <BendPreview
-              key={previewKey}
-              bend={bend as Exclude<Bend, "stub">}
-              result={r}
-              precision={settings.precision}
-              finished={finished}
-              onFinishedChange={setFinished}
-              copied={copied}
-              onCopy={copy}
-              onGuideOpen={revealGuide}
-              onHelp={() => setSheet("help")}
-            />
+          {r ? (
+            <LayoutPreview key={previewKey} bend={bend} result={r} precision={settings.precision}
+              copy={copy} onGuideOpen={revealGuide} onHelp={() => setSheet("help")} />
           ) : (
             <View style={{ minHeight: 280, justifyContent: "center", gap: Space.md }}>
               <Text accessibilityRole="alert" style={s.error}>
@@ -365,10 +446,10 @@ export default function SuiteScreen() {
         </View>}
       </ScrollView>}
       <Modal
-        visible={sheet !== null}
+        visible={sheet !== null && (sheet === "input" || (stored.ready && !checking))}
         transparent
         animationType="slide"
-        onRequestClose={() => setSheet(null)}
+        onRequestClose={() => { if (!repairInProgress.current) setSheet(null); }}
       >
         <KeyboardAvoidingView
           style={s.overlay}
@@ -392,9 +473,9 @@ export default function SuiteScreen() {
                     ? "Bender setup"
                     : sheet === "help"
                       ? "Before you bend"
-                      : labels[editing])}
+                      : edit?.label ?? "")}
               </Text>
-              <Pressable accessibilityRole="button" style={s.locationEdit} onPress={() => setSheet(null)}>
+              <Pressable accessibilityRole="button" style={s.locationEdit} disabled={repairing} onPress={() => setSheet(null)}>
                 <Text style={[s.text, s.amber]}>{t(sheet === "input" ? "Cancel" : "Done")}</Text>
               </Pressable>
             </View>
@@ -405,18 +486,17 @@ export default function SuiteScreen() {
             >
               {sheet === "bends" &&
                 BENDS.map((item) => {
-                  const proChoice = beta.restricted && item.id !== "stub" && item.id !== "offset";
+                  const proChoice = beta.restricted && isAdvanced(item.id);
                   const proLocked = proChoice && !beta.isPro;
                   return (
                   <Pressable
                     key={item.id}
                     accessibilityRole="button"
                     accessibilityLabel={`${t(item.title)}${proChoice ? ", Pro" : ""}`}
-                    accessibilityState={{ selected: bend === item.id }}
+                    disabled={proChoice && !beta.ready}
+                    accessibilityState={{ selected: bend === item.id, disabled: proChoice && !beta.ready }}
                     onPress={() => {
                       setBend(item.id);
-                      if (item.id !== bend) setFinished(false);
-                      setCopied(false);
                       setSheet(null);
                     }}
                     style={[s.card, s.row, proLocked && s.proChoiceLocked, bend === item.id && s.selected]}
@@ -427,21 +507,24 @@ export default function SuiteScreen() {
                         <Text style={[s.text, s.proChoiceTitle]}>{t(item.title)}</Text>
                         {proChoice ? <ProBadge locked={proLocked} /> : null}
                       </View>
-                      <Text style={s.muted}>{t(item.hint)}</Text>
+                      <Text style={s.muted}>{t(proChoice && !beta.ready ? "Checking subscription…" : item.hint)}</Text>
                     </View>
                   </Pressable>
                   );
                 })}
-              {sheet === "input" && (
+              {sheet === "input" && edit && (
                 <>
                   <MeasurementKeypad
-                    key={editing}
-                    initialValue={text}
-                    error={inputError}
+                    key={edit.field}
+                    initialValue={edit.initial}
+                    submitDisabled={editChanged || repairing}
+                    error={editChanged && !repairing
+                      ? "Access changed. This number is still here. Return to the original bend or cancel this edit. Neither draft was changed."
+                      : inputError}
                     onChange={() => setInputError("")}
                     onSubmit={done}
                   />
-                  {editing === "location" && <Text style={s.muted}>{t("Clear, then Done to use relative marks.")}{t(bend === "saddle3"
+                  {edit.field === "location" && <Text style={s.muted}>{t("Clear, then Done to use relative marks.")}{t(edit.bend === "saddle3"
                       ? " Enter the obstacle center from the pipe end; center-location correction is included."
                       : " Enter the first mark from the pipe end; shrink is not automatically added.")}
                   </Text>}
@@ -457,16 +540,17 @@ export default function SuiteScreen() {
                         label={v.name}
                         selected={settings.size === i}
                         onPress={() => {
-                          if (settings.size !== i) applySettings({ size: i, deduction: v.deduct });
+                          if (settings.size !== i) applySettings({ size: i });
                         }}
                       />
                     ))}
                   </View>
                   <Text style={s.muted}>{t("Common hand-bender starting values for EMT. Match the deduction stamped on your shoe; it can vary by model. For 1¼″ EMT, tools may specify 11″ or 12″—check yours.")}</Text>
                   <Button
-                    label={t(`90° deduction: ${inputInches(String(settings.deduction), settings.precision)} · Change`)}
+                    label={t(`90° deduction: ${formatDeduction(settings.deduction)}″ · Change`)}
                     onPress={() => openInput("deduction")}
                   />
+                  <Text style={s.muted}>{t("Your deduction is saved separately for each EMT size.")}</Text>
                   <Text style={s.eyebrow}>{t("TAPE-MEASURE PRECISION")}</Text>
                   <View style={s.wrap}>
                     {([8, 16, 32] as Precision[]).map((p) => (
@@ -507,7 +591,10 @@ export default function SuiteScreen() {
                   ) : null}
                   {fit && <View style={{ gap: Space.xs }}>
                     <Text style={s.eyebrow}>{t("BENDER FIT CHECK")}</Text>
-                    <Text style={s.muted}>{t(`Checks use an illustrative ${f(fit.referenceRadius)} centerline radius from the Greenlee Site-Rite manual for this EMT size. This is not your identified shoe. Two equal round bends need at least 2 × radius × (1 − cos(angle)) of height before any straight section fits between them. The app compares height to that geometric bound, not the multiplier mark distance to an arc length.`)}</Text>
+                    {fit.issues.map(issue => <Text key={issue.title} style={s.warning}>{t(issue.title)} · {t(issue.message)}</Text>)}
+                    {bend === "back" && <Text style={s.muted}>{t("For back-to-back bends, the minimum outside span in this model is twice the reference centerline radius plus the outside diameter of the tube. Allow extra room for the shoe.")}</Text>}
+                    <Text style={s.muted}>{t(`Checks use an illustrative ${inches(fit.referenceRadius, 16)} centerline radius from the Greenlee Site-Rite manual for this EMT size. This is not your identified shoe.`)}</Text>
+                    {bend !== "back" && bend !== "stub" && <Text style={s.muted}>{t("Two equal round bends need at least 2 × radius × (1 − cos(angle)) of height before any straight section fits between them. The app compares height to that geometric bound, not the multiplier mark distance to an arc length.")}</Text>}
                     <Text style={s.muted}>{t("A warning is not a universal rejection. No warning is not a guarantee: hook engagement, bend radius, springback, pipe length and obstacle clearance still require your actual tool. Close marks under 4″ and tip marks under 1″ trigger conservative reminders, not manufacturer minimums. Numeric layouts that round to zero or merge marks are withheld.")}</Text>
                   </View>}
                   {r && (
@@ -518,37 +605,27 @@ export default function SuiteScreen() {
                         <Text
                           key={i}
                           style={s.step}
-                        >{t(`${i + 1}. ${step}`)}</Text>
+                        >{`${i + 1}. ${t(step)}`}</Text>
                       ))}
                       {r.warnings.map((warning) => (
                         <Text key={warning} style={s.warning}>
                           {t(warning)}
                         </Text>
                       ))}
-                      {!r.relative && (
+                      {markRows.length > 0 && (
                         <>
-                          <Text style={s.eyebrow}>
-                            {t(bend === "back"
-                              ? "FROM THE OUTSIDE BACK OF THE FIRST 90"
-                              : "MARKS FROM THE STARTING END")}
-                          </Text>
-                          {r.marks.map((mark, i) => (
-                            <Text
-                              key={i}
-                              style={s.step}
-                            >{`${t(mark.label)}: ${f(mark.at)} · ${t(mark.align)} · ${mark.angle}°`}</Text>
-                          ))}
+                          <Text style={s.eyebrow}>{markHeading}</Text>
+                          {markRows.map(row => <Text key={row} style={s.step}>{row}</Text>)}
                         </>
                       )}
+                      {r.marks.length > 1 && <Text style={s.muted}>{t("Tape marks use the rounded starting mark and spacing. For a three-point saddle, measure both returns from the rounded center. Use finer precision to reduce rounding differences.")}</Text>}
                       <Text style={s.muted}>
                         {t(r.method)}
                         {t(r.factor
                           ? ` · multiplier ${Number(r.factor.toFixed(4))}`
                           : "")}
                         {t(`\nUnrounded main value: ${r.value.toFixed(4)} in · Display: nearest 1/${settings.precision}″`)}
-                        {t(r.shrink !== undefined
-                          ? `\nEstimated ${bend === "saddle3" ? "center-location correction" : "shrink"}: ${f(r.shrink)}`
-                          : "")}
+                        {estimate}
                         {t(r.rollAngle !== undefined
                           ? `\nRoll plane: ${r.rollAngle.toFixed(1)}° from vertical toward sideways travel`
                           : "")}

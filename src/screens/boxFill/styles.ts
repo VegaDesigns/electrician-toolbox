@@ -7,6 +7,18 @@ export const useStyles = defineStyles(({ colors: c }) => {
   return {
     ...shared,
     scroller: { flex: 1, minHeight: 0 },
+    resetBar: {
+      flexDirection: "row", alignItems: "center", flexWrap: "wrap", justifyContent: "space-between",
+      backgroundColor: c.primarySoft, borderRadius: Radius.control, paddingHorizontal: Space.sm, marginTop: Space.xs,
+    },
+    resetMessage: { color: c.text, fontSize: FontSize.label, paddingVertical: Space.xs },
+    undoButton: { minHeight: Layout.touchTarget, justifyContent: "center", paddingHorizontal: Space.xs },
+    undoLabel: { color: c.primary, fontWeight: "700", fontSize: FontSize.body },
+    wireActions: { flexDirection: "row", alignItems: "center", gap: Space.xxs, flexGrow: 1, flexBasis: 84 },
+    wireActionsWithRemove: { flexBasis: 84 + Layout.touchTarget + Space.xxs },
+    disabledStep: { opacity: 0.35 },
+    invalidVolume: { color: c.error, fontWeight: "600" },
+    shortfall: { color: c.error, fontSize: FontSize.label, fontWeight: "600", marginTop: Space.sm },
     boxModeRow: { flexDirection: "row", gap: Space.xs, marginTop: Space.sm },
     boxModeChoice: { backgroundColor: c.surface, borderColor: c.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: Radius.control, flex: 1, minHeight: Layout.touchTarget, paddingHorizontal: Space.xs, paddingVertical: Space.xs, alignItems: "center", justifyContent: "center" },
     boxModeChoiceSelected: { backgroundColor: c.primarySoft, borderColor: c.primary, borderWidth: 1 },

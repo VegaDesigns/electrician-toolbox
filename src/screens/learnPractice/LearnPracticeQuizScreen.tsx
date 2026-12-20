@@ -10,11 +10,11 @@ import { useI18n } from "../../i18n";
 import { useAppTheme } from "../../theme";
 import type { QuizAttempt } from "../../utils/learnPractice/dailyQuiz";
 import { LEARN_PRACTICE_LESSONS, type LearnPracticeLesson } from "../../utils/learnPractice/lessons";
-import type { QuizQuestion } from "../../utils/learnPractice/questions";
+import { LEARN_PRACTICE_QUESTIONS, type QuizQuestion } from "../../utils/learnPractice/questions";
 import { savedQuestions } from "../../utils/learnPractice/quizHistory";
 import { BETA_PRACTICE_COPY } from "./betaPractice";
 import { useDailyQuiz } from "./DailyQuizProvider";
-import { QuizHistory } from "./QuizHistory";
+import { QuizHistory, QuizStorageNotice } from "./QuizHistory";
 import { useStyles } from "./styles";
 
 type Props = { lesson: LearnPracticeLesson; questions: readonly QuizQuestion[]; requestedAttemptId?: string };
@@ -27,9 +27,10 @@ const DAILY_COPY = {
     proRule: "Start a new quiz or pick up where you left off.",
     today: "Today's Free set", count: "{{count}} questions · Saved as you go",
     used: "Daily quiz used", reset: "Continue or review your saved set, or start another after midnight. Lessons are always available.",
-    loading: "Loading saved quizzes…", saving: "Saving…", error: "Your quiz could not be saved or loaded. Your saved records have not been cleared. Retry before continuing.",
-    retry: "Retry saved quizzes", upgrade: "Explore Pro", back: "Choose a quiz", changed: "This saved set uses questions that have changed. It has been kept, but cannot be opened with the current question bank.",
+    loading: "Loading saved quizzes…", saving: "Saving…",
+    upgrade: "Explore Pro", back: "Choose a quiz", changed: "This saved set uses questions that have changed. It has been kept, but cannot be opened with the current question bank.",
     missing: "That saved quiz is unavailable. Your other saved sets are still here.", started: "Your set is saved. You can leave and resume it later.",
+    finished: "Your answers are saved. You can review them anytime.",
     newSet: "Choose another set",
   },
   es: {
@@ -38,9 +39,10 @@ const DAILY_COPY = {
     proRule: "Empieza otro cuestionario o sigue donde te quedaste.",
     today: "Cuestionario gratis de hoy", count: "{{count}} preguntas · Se guarda tu avance",
     used: "Ya usaste el cuestionario diario", reset: "Continúa o revisa tu cuestionario guardado, o empieza otro después de medianoche. Las lecciones siempre están disponibles.",
-    loading: "Cargando cuestionarios guardados…", saving: "Guardando…", error: "No se pudo guardar o cargar el cuestionario. No se han borrado tus registros guardados. Vuelve a intentarlo antes de continuar.",
-    retry: "Volver a cargar cuestionarios", upgrade: "Conocer Pro", back: "Elegir un cuestionario", changed: "Las preguntas de este cuestionario guardado han cambiado. Se ha conservado, pero no se puede abrir con las preguntas actuales.",
+    loading: "Cargando cuestionarios guardados…", saving: "Guardando…",
+    upgrade: "Conocer Pro", back: "Elegir un cuestionario", changed: "Las preguntas de este cuestionario guardado han cambiado. Se ha conservado, pero no se puede abrir con las preguntas actuales.",
     missing: "Ese cuestionario guardado no está disponible. Los demás siguen aquí.", started: "Tu cuestionario está guardado. Puedes salir y continuarlo después.",
+    finished: "Tus respuestas están guardadas. Puedes revisarlas cuando quieras.",
     newSet: "Elegir otro cuestionario",
   },
 } as const;
@@ -56,6 +58,8 @@ export default function LearnPracticeQuizScreen({ lesson, questions, requestedAt
   const attempt = daily.attempts.find(item => item.id === activeId && item.lessonId === lesson.id);
   const ordered = attempt ? savedQuestions(attempt, questions) : null;
   const today = daily.currentFreeAttempt;
+  const todayLesson = today && LEARN_PRACTICE_LESSONS.find(item => item.id === today.lessonId);
+  const todayAvailable = today && todayLesson && savedQuestions(today, LEARN_PRACTICE_QUESTIONS[todayLesson.id] ?? []);
   const limited = beta.ready && !beta.isPro && daily.freeDayUsed;
 
   function leaveSession() {
@@ -112,13 +116,13 @@ export default function LearnPracticeQuizScreen({ lesson, questions, requestedAt
             </FeedbackPressable>
           </View>
         ) : null}
-        {!activeId && limited ? (
+        {!activeId && limited && !daily.error ? (
           <View style={styles.card}>
             <Text accessibilityRole="header" style={styles.cardTitle}>{copy.used}</Text>
-            <Text style={styles.body}>{copy.reset}</Text>
-            {today ? <>
+            <Text style={styles.body}>{todayAvailable ? copy.reset : copy.changed}</Text>
+            {today && todayLesson && todayAvailable ? <>
               <Text style={styles.eyebrow}>{copy.today}</Text>
-              <Text style={styles.cardTitle}>{LEARN_PRACTICE_LESSONS.find(item => item.id === today.lessonId)?.title[language] ?? today.lessonId}</Text>
+              <Text style={styles.cardTitle}>{todayLesson.title[language]}</Text>
               <FeedbackPressable accessibilityRole="button" disabled={daily.loading || daily.saving}
                 onPress={() => openSaved(today)} style={styles.primaryButton}>
                 <Text style={styles.primaryLabel}>{today.completed ? copy.review : copy.resume}</Text>
@@ -141,20 +145,6 @@ export default function LearnPracticeQuizScreen({ lesson, questions, requestedAt
   );
 }
 
-function QuizStorageNotice() {
-  const { language } = useI18n();
-  const daily = useDailyQuiz();
-  const styles = useStyles();
-  const copy = DAILY_COPY[language];
-  return <View style={[styles.card, styles.review]}>
-    <Text accessibilityRole="alert" style={styles.body}>{copy.error}</Text>
-    <FeedbackPressable accessibilityRole="button" disabled={daily.loading || daily.saving}
-      onPress={() => { void daily.retry(); }} style={styles.secondaryAction}>
-      <Text style={styles.secondaryLabel}>{daily.loading ? copy.loading : copy.retry}</Text>
-    </FeedbackPressable>
-  </View>;
-}
-
 function QuizSessionScreen({ lesson, questions, requestedAttemptId, attempt, isPro, onLeave, onUpgrade }: SessionProps) {
   const styles = useStyles();
   const { language, t } = useI18n();
@@ -164,6 +154,7 @@ function QuizSessionScreen({ lesson, questions, requestedAttemptId, attempt, isP
   const { reduceMotion } = useAppTheme();
   const scroll = useRef<ScrollView>(null);
   const stageHeading = useRef<View>(null);
+  const feedbackPanel = useRef<View>(null);
   const busy = useRef(false);
   const [working, setWorking] = useState(false);
   const answers = attempt.answers;
@@ -188,8 +179,13 @@ function QuizSessionScreen({ lesson, questions, requestedAttemptId, attempt, isP
   }, [announcement]);
 
   useEffect(() => {
-    if (Platform.OS === "web") stageHeading.current?.focus();
-  }, [index]);
+    if (daily.error) {
+      scroll.current?.scrollTo({ y: 0, animated: false });
+    } else if (Platform.OS === "web") {
+      const target = selection === null ? stageHeading : feedbackPanel;
+      target.current?.focus();
+    }
+  }, [daily.error, index, selection]);
 
   async function persist(answersToSave: readonly number[], selectionToSave: number | null): Promise<boolean> {
     if (busy.current || disabled) return false;
@@ -216,7 +212,7 @@ function QuizSessionScreen({ lesson, questions, requestedAttemptId, attempt, isP
       <ScrollView ref={scroll} contentContainerStyle={styles.content}>
         <View style={styles.intro}>
           <Text style={styles.accessLabel}>{isPro ? copy.proQuizAccess : copy.freeQuizAccess}</Text>
-          <Text style={styles.accessLabel}>{dailyCopy.started}</Text>
+          <Text style={styles.accessLabel}>{attempt.completed ? dailyCopy.finished : dailyCopy.started}</Text>
         </View>
         {daily.error ? <QuizStorageNotice /> : null}
         {question ? (
@@ -241,6 +237,7 @@ function QuizSessionScreen({ lesson, questions, requestedAttemptId, attempt, isP
                   key={optionIndex}
                   accessibilityRole="button"
                   accessibilityLabel={option[language]}
+                  aria-pressed={selection === optionIndex}
                   accessibilityState={{ disabled: selection !== null || disabled, selected: selection === optionIndex }}
                   disabled={selection !== null || disabled}
                   onPress={() => { if (selection === null) void persist(answers, optionIndex); }}
@@ -261,6 +258,8 @@ function QuizSessionScreen({ lesson, questions, requestedAttemptId, attempt, isP
               );
             })}
             <View
+              ref={feedbackPanel}
+              tabIndex={-1}
               accessibilityLiveRegion="polite"
               style={selection !== null && [styles.card, selection === question.correct ? styles.correct : styles.review]}
             >
@@ -276,7 +275,7 @@ function QuizSessionScreen({ lesson, questions, requestedAttemptId, attempt, isP
             {selection !== null ? (
               <FeedbackPressable
                 accessibilityRole="button"
-                onLayout={() => scroll.current?.scrollToEnd({ animated: !reduceMotion })}
+                onLayout={() => { if (!daily.error) scroll.current?.scrollToEnd({ animated: !reduceMotion }); }}
                 disabled={disabled}
                 accessibilityState={{ disabled }}
                 onPress={() => { void advance(); }}

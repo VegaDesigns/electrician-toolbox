@@ -1,21 +1,15 @@
 import AsyncStorage from "./appStorage";
-
+import { StorageConflictError } from "./persistentStore";
 import {
+  calculateAmpacity,
   DEFAULT_AMPACITY_CONDITIONS,
-  getAmpacityRows,
-  type AmbientBand,
-  type ConductorCountBand,
+  type AmpacityConditions,
   type ConductorMaterial,
-  type LugRating,
   type WireSize,
 } from "../wireGuide/ampacity";
 
 const STORAGE_KEY = "electrician-toolbox:wire-guide:v1";
-
-export type WireGuidePreferences = {
-  ambientBand: AmbientBand;
-  conductorCountBand: ConductorCountBand;
-  lugRating: LugRating;
+export type WireGuidePreferences = AmpacityConditions & {
   material: ConductorMaterial;
   size: WireSize;
 };
@@ -26,36 +20,43 @@ export const DEFAULT_WIRE_GUIDE_PREFERENCES: WireGuidePreferences = {
   size: "12",
 };
 
+// Keep the bytes for the last successful read/write outside the persisted record.
+// A missing key is different from an explicit save of the same default values.
+const snapshots = new WeakMap<WireGuidePreferences, string | null>();
+
 export async function loadWireGuidePreferences(): Promise<WireGuidePreferences> {
   const raw = await AsyncStorage.getItem(STORAGE_KEY);
-  if (raw === null) return DEFAULT_WIRE_GUIDE_PREFERENCES;
-  const parsed = JSON.parse(raw) as Partial<WireGuidePreferences>;
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw Error("Unreadable preferences");
-  const material = parsed.material === "aluminum" ? "aluminum" : "copper";
-  const size = getAmpacityRows(material).some(({ size: option }) => option === parsed.size)
-    ? parsed.size as WireSize
-    : "12";
-  return {
-    ambientBand: isAmbientBand(parsed.ambientBand) ? parsed.ambientBand : "78-86",
-    conductorCountBand: isConductorBand(parsed.conductorCountBand) ? parsed.conductorCountBand : "1-3",
-    lugRating: isLugRating(parsed.lugRating) ? parsed.lugRating : "unknown",
-    material,
-    size,
+  const data = raw === null ? { ...DEFAULT_WIRE_GUIDE_PREFERENCES } : JSON.parse(raw);
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw Error("Unreadable preferences");
+  // Use the engine's exact membership checks. A numeric 60 or an array of bands
+  // must never be interpreted as a different (potentially higher) limit.
+  calculateAmpacity(data.material, data.size, data);
+  snapshots.set(data, raw);
+  return data;
+}
+
+export async function saveWireGuidePreferences(preferences: WireGuidePreferences, lastSaved: WireGuidePreferences): Promise<void> {
+  calculateAmpacity(preferences.material, preferences.size, preferences);
+  const save = async () => {
+    const next = JSON.stringify(preferences);
+    const current = await AsyncStorage.getItem(STORAGE_KEY);
+    if (current !== next) {
+      if (current !== snapshots.get(lastSaved)) {
+        throw new StorageConflictError("Saved Wire Guide settings changed elsewhere.");
+      }
+      await AsyncStorage.setItem(STORAGE_KEY, next);
+      if (typeof window !== "undefined" && window.document) {
+        // On a LAN preview the browser may lack locks. Detect a displaced save.
+        await new Promise(resolve => setTimeout(resolve, 16));
+        if (await AsyncStorage.getItem(STORAGE_KEY) !== next) {
+          throw new StorageConflictError("Another tab changed Wire Guide settings.");
+        }
+      }
+    }
+    snapshots.set(preferences, next);
   };
-}
-
-export async function saveWireGuidePreferences(preferences: WireGuidePreferences): Promise<void> {
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(preferences));
-}
-
-function isAmbientBand(value: unknown): value is AmbientBand {
-  return ["50-or-less", "51-59", "60-68", "69-77", "78-86", "87-95", "96-104", "105-113", "114-122", "123-131", "132-140", "141-149", "150-158", "159-167", "168-176", "177-185"].includes(String(value));
-}
-
-function isConductorBand(value: unknown): value is ConductorCountBand {
-  return ["1-3", "4-6", "7-9", "10-20", "21-30", "31-40", "41+"].includes(String(value));
-}
-
-function isLugRating(value: unknown): value is LugRating {
-  return ["unknown", "60", "75", "90"].includes(String(value));
+  if (typeof window !== "undefined" && window.isSecureContext && window.navigator?.locks) {
+    return window.navigator.locks.request(STORAGE_KEY, save);
+  }
+  return save();
 }

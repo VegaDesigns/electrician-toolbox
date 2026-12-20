@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatBoxVolume, normalizeVolumeInput } from "./volumeInput";
+import { formatBoxVolume, normalizeVolumeInput, readBoxVolume } from "./volumeInput";
 
 test("box results show the smallest meaningful shortage without floating-point noise", () => {
   assert.equal(formatBoxVolume(22.5 - 22.49), "0.01");
@@ -28,4 +28,16 @@ test("volume entry rejects grouping, mixed separators and unsupported precision"
   for (const input of ["1,234", "1.234", "1.234,56", "1,234.56", "1,,2", "1,2,3", "1..2", "2-1/8", "-1", "1 000", "NaN", "Infinity"]) {
     assert.equal(normalizeVolumeInput(input), null, input);
   }
+});
+
+test("an invalid replacement or an unfinished stamp cannot reuse an earlier fit", () => {
+  for (const draft of ["6.749", "1,234", "30.", "30,", ".", "0", "0.00", "-1", "10 in³", "1e5", "9".repeat(400)]) {
+    const result = readBoxVolume(draft);
+    assert.equal(result.volume, null, draft);
+    assert.ok(result.error, draft);
+  }
+  assert.deepEqual(readBoxVolume(""), { volume: null, error: null });
+  assert.deepEqual(readBoxVolume("6,75"), { volume: 6.75, error: null });
+  assert.deepEqual(readBoxVolume(".5"), { volume: 0.5, error: null });
+  assert.equal(formatBoxVolume(Infinity), "—");
 });

@@ -63,31 +63,31 @@ function profile(bend: Bend, angle: number, rise: number, radius: number): Shape
   };
 }
 
-type Props = { bend: Bend; size: number; angle: number; rise: number; precision: Precision };
+type Props = { bend: Bend; size: number; angle: number; rise: number; precision: Precision; maxHeight?: number; target?: string };
 
 export function BendGlyph({ bend }: { bend: Bend }) {
   const { theme: { colors } } = useAppTheme();
   const angle = bend === "box" ? 10 : bend === "saddle3" ? 30 : 45;
   const shape = profile(bend, angle, 6, 17);
-  return <Svg width={36} height={26} viewBox="0 0 390 208" accessible={false}>
+  return <Svg width={36} height={26} viewBox="0 0 390 208" aria-hidden>
     {bend === "rolling" && <Path d={shape.path(0)} transform="translate(-40 -30)" stroke={colors.textMuted}
       strokeWidth={12} strokeDasharray="22 15" fill="none" />}
     <Path d={shape.path(0)} stroke={colors.primary} strokeWidth={27} fill="none" strokeLinecap="round" />
   </Svg>;
 }
 
-export const BendArtwork = memo(function BendArtwork({ bend, size, angle, rise, precision }: Props) {
+export const BendArtwork = memo(function BendArtwork({ bend, size, angle, rise, precision, maxHeight = 270, target }: Props) {
   const { theme: { colors: c } } = useAppTheme();
   const styles = useStyles();
   const radius = [14, 17, 19, 21][size] ?? 17;
   const { path, bands, ends, measure: { x, y, span, horizontal } } = profile(bend, angle, rise, radius);
-  const label = (isRounded(rise, precision) ? "≈ " : "") + inches(rise, precision);
+  const label = target ?? ((isRounded(rise, precision) ? "≈ " : "") + inches(rise, precision));
   const fontSize = Math.min(22, 110 / label.length);
   const base = y + span;
   const cx = horizontal ? x + span / 2 : Math.min(x, 386 - fontSize * label.length * 0.32);
   const cy = horizontal ? y : span < 2 * (radius + 17) ? base + radius + 22 : y + span / 2;
-  return <View style={styles.art} pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-    <Svg width="100%" height="100%" viewBox="0 0 390 208" accessible={false}>
+  return <View style={[styles.art, { maxHeight: Math.min(270, maxHeight), pointerEvents: "none" }]} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+    <Svg width="100%" height="100%" viewBox="0 0 390 208" aria-hidden>
       <Defs>
         <LinearGradient id="bend-grid" x1="0%" y1="0%" x2="0%" y2="100%">
           {[0, .25, .75, 1].map((v, i) => <Stop key={i} offset={v} stopColor={c.textMuted} stopOpacity={i === 0 || i === 3 ? 0 : .16} />)}
@@ -113,7 +113,7 @@ export const BendArtwork = memo(function BendArtwork({ bend, size, angle, rise, 
         <Rect x={-2} width={4} height={2 * radius} fill="url(#bend-band)" opacity={.32} />
       </G>)}
       {/* Rolling offsets use the sloped bending plane. BendPreview labels the true offset and roll together. */}
-      {bend !== "rolling" && <G>
+      {bend !== "rolling" && fontSize * maxHeight / 208 >= 12 && <G>
         <Path fill="none" stroke={c.primary} strokeWidth={1.5} d={horizontal
           ? `M${x} ${y - 9}v18 M${x + span} ${y - 9}v18 M${x} ${y}h${span}`
           : `M${x - 10} ${y}h20 M${x - 10} ${base}h20 M${x} ${y}v${span}`} />

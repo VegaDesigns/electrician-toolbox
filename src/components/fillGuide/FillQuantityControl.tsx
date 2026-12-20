@@ -4,8 +4,8 @@ import { FeedbackPressable as Pressable } from "../FeedbackPressable";
 import { Space, Radius, FontSize, Layout } from "../../theme/tokens";
 import { defineStyles } from "../../theme";
 import * as Haptics from "expo-haptics";
-import React, { useState } from "react";
-import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
+import React, { useEffect, useState } from "react";
+import { AccessibilityInfo, Modal, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 type Props = {
@@ -27,8 +27,18 @@ export function FillQuantityControl({
   const { t } = useI18n();
 
   const [editorOpen, setEditorOpen] = useState(false);
-  const [draft, setDraft] = useState(String(value));
-  const [replaceOnNextDigit, setReplaceOnNextDigit] = useState(true);
+  // null shows the saved quantity until the first digit replaces it.
+  const [entry, setEntry] = useState<string | null>(null);
+  const draft = entry ?? String(value);
+  const canSave = /^[1-9]\d{0,2}$/.test(draft);
+  const overflow = draft.length > 3;
+  const hint = overflow ? t("Too many digits. Use 1–999.") : t("Enter a number from 1 to 999.");
+
+  useEffect(() => {
+    if (editorOpen && overflow && Platform.OS === "ios") {
+      AccessibilityInfo.announceForAccessibility(hint);
+    }
+  }, [editorOpen, hint, overflow]);
 
   function pulse() {
     Haptics.selectionAsync().catch(() => {});
@@ -41,41 +51,35 @@ export function FillQuantityControl({
 
   function openEditor() {
     pulse();
-    setDraft(String(value));
-    setReplaceOnNextDigit(true);
+    setEntry(null);
     setEditorOpen(true);
   }
 
   function saveEditor() {
-    const parsed = Number(draft);
-    if (!Number.isFinite(parsed) || parsed < 1) return;
-    onChange(clampQuantity(parsed));
+    if (!canSave) return;
+    onChange(Number(draft));
     setEditorOpen(false);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
   }
 
   function enterDigit(digit: string) {
     pulse();
-    setDraft((current) => {
-      if (replaceOnNextDigit || current === "0") return digit;
-      return current.length >= 3 ? current : `${current}${digit}`;
+    setEntry((current) => {
+      if (current === null || current === "0") return digit;
+      // Keep the first overflowing digit visible and invalid until corrected.
+      return current.length >= 4 ? current : current + digit;
     });
-    setReplaceOnNextDigit(false);
   }
 
   function clearDraft() {
     pulse();
-    setDraft("");
-    setReplaceOnNextDigit(false);
+    setEntry("");
   }
 
   function backspace() {
     pulse();
-    setDraft((current) => current.slice(0, -1));
-    setReplaceOnNextDigit(false);
+    setEntry((current) => (current ?? String(value)).slice(0, -1));
   }
-
-  const canSave = Number(draft) >= 1;
 
   return (
     <>
@@ -121,25 +125,35 @@ export function FillQuantityControl({
       </View>
 
       <Modal
+        accessibilityLabel={accessibilityLabel}
         animationType="slide"
         onRequestClose={() => setEditorOpen(false)}
+        onShow={Platform.OS === "web" ? undefined : () => AccessibilityInfo.announceForAccessibility(accessibilityLabel)}
         transparent
         visible={editorOpen}
       >
         <SafeAreaProvider>
           <SafeAreaView edges={["top", "bottom"]} style={styles.modalSafe}>
-            <Pressable
-              accessibilityLabel={t("Cancel quantity entry")}
-              accessibilityRole="button"
-              onPress={() => setEditorOpen(false)}
-              style={styles.scrim} feedback="none"
+            <View
+              aria-hidden
+              onStartShouldSetResponder={() => true}
+              onResponderRelease={() => setEditorOpen(false)}
+              style={styles.scrim}
             />
-            <ScrollView style={styles.sheet} contentContainerStyle={styles.pad} bounces={false}>
+            <ScrollView accessibilityViewIsModal style={styles.sheet} contentContainerStyle={styles.pad} bounces={false}>
               <View style={styles.handle} />
               <SheetHeader eyebrow={t("WIRE QUANTITY")} title={t("How many?")} closeLabel={t("Cancel quantity entry")} onClose={() => setEditorOpen(false)} />
-              <View accessibilityLabel={`${accessibilityLabel}, ${draft || t("empty")}`} style={styles.display}>
-                <Text style={[styles.displayValue, !draft && styles.displayEmpty]}>{draft || "—"}</Text>
+              <View style={styles.display}>
+                <Text
+                  accessibilityLabel={`${accessibilityLabel}, ${draft || t("empty")}`}
+                  style={[styles.displayValue, !canSave && styles.invalid, !draft && styles.displayEmpty]}
+                >{draft || "—"}</Text>
               </View>
+              <Text
+                accessibilityRole={overflow ? "alert" : undefined}
+                accessibilityLiveRegion={overflow ? "assertive" : "none"}
+                style={[styles.hint, !canSave && styles.invalid]}
+              >{hint}</Text>
               <View style={styles.keypad}>
                 {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((digit) => (
                   <Pressable
@@ -189,7 +203,6 @@ export function FillQuantityControl({
               >
                 <Text style={styles.doneText}>{t("Done")}</Text>
               </Pressable>
-              <Text style={styles.hint}>{t("Enter a number from 1 to 999.")}</Text>
             </ScrollView>
           </SafeAreaView>
         </SafeAreaProvider>
@@ -237,6 +250,7 @@ const useStyles = defineStyles(({ colors: c }) => ({
   doneButton: { alignItems: "center", backgroundColor: c.action, borderRadius: Radius.card, justifyContent: "center", marginTop: Space.sm, minHeight: 54 },
   doneButtonDisabled: { opacity: 0.35 },
   doneText: { color: c.inverseText, fontSize: FontSize.body, fontWeight: "600" },
-  hint: { color: c.textMuted, fontSize: FontSize.label, marginTop: Space.xs, textAlign: "center" },
+  hint: { color: c.textMuted, fontSize: FontSize.label, textAlign: "center" },
+  invalid: { color: c.error, fontWeight: "600" },
   pressed: { opacity: 0.76, transform: [{ scale: 0.985 }] },
 }));

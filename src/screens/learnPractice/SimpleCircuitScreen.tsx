@@ -18,10 +18,13 @@ export default function SimpleCircuitScreen() {
   const { height } = useWindowDimensions();
   const scroll = useRef<ScrollView>(null);
   const heading = useRef<View>(null);
+  const feedback = useRef<View>(null);
+  const previousStep = useRef<number | null>(null);
   const [index, setIndex] = useState(0);
   const [selections, setSelections] = useState<Record<string, number>>({});
   const [expanded, setExpanded] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [sourceError, setSourceError] = useState(false);
   const es = language === "es";
   const pick = (en: string, spanish: string) => es ? spanish : en;
   const bonus = index === SIMPLE_CIRCUIT_STEPS.length;
@@ -33,8 +36,13 @@ export default function SimpleCircuitScreen() {
   const state = getSimpleCircuitState(step, attempted, correct);
 
   useEffect(() => {
-    if (Platform.OS === "web") heading.current?.focus();
-  }, [index]);
+    if (Platform.OS !== "web") return;
+    // Correct choices become disabled. Move focus to the explanation, but
+    // keep the title first when revisiting an already-completed step.
+    if (previousStep.current !== index) heading.current?.focus();
+    else if (correct) feedback.current?.focus();
+    previousStep.current = index;
+  }, [index, correct]);
 
   useEffect(() => {
     if (Platform.OS === "ios" && attempted) {
@@ -44,6 +52,8 @@ export default function SimpleCircuitScreen() {
 
   function move(next: number) {
     setExpanded(false);
+    setSourcesOpen(false);
+    setSourceError(false);
     setIndex(next);
     scroll.current?.scrollTo({ y: 0, animated: false });
   }
@@ -51,6 +61,12 @@ export default function SimpleCircuitScreen() {
   function restart() {
     setSelections({});
     move(0);
+  }
+
+  async function openSource(url: string) {
+    setSourceError(false);
+    try { await Linking.openURL(url); }
+    catch { setSourceError(true); }
   }
 
   return (
@@ -75,25 +91,32 @@ export default function SimpleCircuitScreen() {
             <FeedbackPressable
               key={choiceIndex}
               accessibilityRole="button"
-              accessibilityLabel={choice[language]}
+              accessibilityLabel={correct && step.id === "complete-path" ? pick("Path complete", "Circuito completo") : choice[language]}
+              aria-pressed={selection === choiceIndex}
               accessibilityState={{ disabled: correct, selected: selection === choiceIndex }}
               disabled={correct}
-              onPress={() => setSelections(previous => ({ ...previous, [step.id]: choiceIndex }))}
+              onPress={() => setSelections(previous => previous[step.id] === step.correct
+                ? previous : { ...previous, [step.id]: choiceIndex })}
               style={[styles.choice, step.id === "complete-path" && styles.primary, selection === choiceIndex && (correct ? styles.selected : styles.missed)]}
             >
               <Text style={[styles.choiceLabel, (step.id === "complete-path" || (correct && selection === choiceIndex)) && styles.primaryLabel]}>
                 {correct && step.id === "complete-path" ? pick("Path complete", "Circuito completo") : choice[language]}
               </Text>
+              {selection === choiceIndex && step.id !== "complete-path" ? (
+                <Text style={[styles.choiceNote, correct ? styles.confirmedNote : styles.retryNote]}>
+                  {correct ? pick("Correct", "Correcto") : pick("Your choice", "Tu respuesta")}
+                </Text>
+              ) : null}
             </FeedbackPressable>
           ))}
         </View>
         {attempted ? (
-          <View accessibilityLiveRegion="polite" style={[styles.feedback, !correct && styles.feedbackRetry]}>
+          <View ref={feedback} tabIndex={-1} accessibilityLiveRegion="polite" style={[styles.feedback, !correct && styles.feedbackRetry]}>
             <Text style={styles.feedbackTitle}>{pick(correct ? "That’s why." : "Take another look.", correct ? "Por eso funciona." : "Míralo otra vez.")}</Text>
             <Text style={styles.feedbackBody}>{(correct ? step.success : step.retry)[language]}</Text>
           </View>
         ) : null}
-        <FeedbackPressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)} style={styles.disclosure}>
+        <FeedbackPressable accessibilityRole="button" accessibilityState={{ expanded }} aria-expanded={expanded} onPress={() => setExpanded(!expanded)} style={styles.disclosure}>
           <Text style={styles.disclosureLabel}>{pick("Explain more", "Explicar más")}</Text>
           <AppIcon name={expanded ? "down" : "right"} color={colors.primary} size={18} />
         </FeedbackPressable>
@@ -107,7 +130,8 @@ export default function SimpleCircuitScreen() {
             <Text style={styles.detail}>{pick("Tomorrow, try a fresh circuit: 20 V across 25 Ω. Find the current and explain why an open switch changes it.", "Mañana prueba otro circuito: 20 V en 25 Ω. Calcula la corriente y explica por qué abrir el interruptor la cambia.")}</Text>
           </>
         ) : null}
-        <FeedbackPressable accessibilityRole="button" accessibilityState={{ expanded: sourcesOpen }} onPress={() => setSourcesOpen(!sourcesOpen)} style={styles.disclosure}>
+        <FeedbackPressable accessibilityRole="button" accessibilityState={{ expanded: sourcesOpen }} aria-expanded={sourcesOpen}
+          onPress={() => { setSourceError(false); setSourcesOpen(!sourcesOpen); }} style={styles.disclosure}>
           <Text style={styles.disclosureLabel}>{pick("Sources and lesson notes", "Fuentes y notas")}</Text>
           <AppIcon name={sourcesOpen ? "down" : "right"} color={colors.primary} size={18} />
         </FeedbackPressable>
@@ -119,10 +143,13 @@ export default function SimpleCircuitScreen() {
               [pick("Ohm’s Law", "Ley de Ohm"), "https://openstax.org/books/college-physics-2e/pages/20-2-ohms-law-resistance-and-simple-circuits"],
               [pick("Power and energy", "Potencia y energía"), "https://openstax.org/books/college-physics-2e/pages/20-4-electric-power-and-energy"],
             ].map(([label, url]) => (
-              <FeedbackPressable key={url} accessibilityRole="link" onPress={() => { void Linking.openURL(url); }} style={styles.disclosure}>
+              <FeedbackPressable key={url} accessibilityRole="link" onPress={() => { void openSource(url); }} style={styles.disclosure}>
                 <Text style={styles.link}>OpenStax · {label} ↗</Text>
               </FeedbackPressable>
             ))}
+            {sourceError && <Text accessibilityRole="alert" style={styles.detail}>
+              {pick("Couldn’t open this source. The lesson still works offline.", "No se pudo abrir la fuente. La lección sigue disponible sin conexión.")}
+            </Text>}
           </View>
         ) : null}
       </ScrollView>
@@ -152,6 +179,9 @@ const useStyles = defineStyles(({ colors }) => ({
   choices: { gap: Space.xs },
   choice: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: Radius.card, minHeight: 54, paddingHorizontal: Space.md, paddingVertical: Space.sm, justifyContent: "center" },
   choiceLabel: { color: colors.text, fontSize: FontSize.body, lineHeight: 23, fontWeight: "600" },
+  choiceNote: { fontSize: FontSize.label, fontWeight: "600", marginTop: Space.xxs },
+  confirmedNote: { color: colors.inverseText },
+  retryNote: { color: colors.error },
   primary: { backgroundColor: colors.action, borderColor: colors.action },
   primaryLabel: { color: colors.inverseText, fontSize: FontSize.body, lineHeight: 22, fontWeight: "600" },
   selected: { backgroundColor: colors.action, borderColor: colors.action },

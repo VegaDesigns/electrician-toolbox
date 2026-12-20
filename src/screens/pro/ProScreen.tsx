@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { router, useLocalSearchParams, type Href } from "expo-router";
 import { Linking, Platform, ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -13,6 +13,7 @@ import type { StoreAction, StoreOutcome } from "../../utils/purchases/storeSessi
 import type { ProPlansResult } from "../../utils/purchases/plans";
 import { loadProPlans } from "../../utils/purchases/plansRevenueCat";
 import { getBetaProNavigation, useBetaAccess } from "../../beta";
+import { benderPreferences } from "../../state/preferenceStores";
 
 // Explicit examples for the field test and unsupported previews, never a fallback for native errors.
 const previewPlans = [
@@ -22,52 +23,51 @@ const previewPlans = [
 type PlanId = "monthly" | "annual";
 type State = ProPlansResult | { status: "loading" };
 
-function restrictionCopy(feature: string | undefined, destination: string, spanish: boolean) {
+function restrictionCopy(destination: string, spanish: boolean) {
   const pick = (en: string, es: string) => spanish ? es : en;
-  const name = typeof feature === "string" ? feature.toLowerCase() : "";
-  if (name.includes("wire") || destination === "/wire-guide") return {
+  if (destination === "/wire-guide") return {
     title: pick("Wire Guide is part of Pro", "La Guía de cables está en Pro"),
     body: pick("Check ampacity with temperature and conductor-grouping adjustments.", "Consulta la ampacidad con ajustes por temperatura y agrupación de conductores."),
     free: pick("Your Free tools remain available.", "Tus herramientas gratis siguen disponibles."),
     cancel: pick("Back to my tools", "Volver a mis herramientas"),
   };
-  if (name.includes("box") || destination === "/box-fill") return {
+  if (destination === "/box-fill") return {
     title: pick("Box Fill is part of Pro", "El llenado de cajas está en Pro"),
     body: pick("Compare the capacity of a box with the volume its contents require.", "Compara la capacidad de una caja con el volumen que requiere su contenido."),
     free: pick("Your Free tools remain available.", "Tus herramientas gratis siguen disponibles."),
     cancel: pick("Back to my tools", "Volver a mis herramientas"),
   };
-  if (name.includes("fill") || destination === "/conduit-fill") return {
+  if (destination === "/conduit-fill") return {
     title: pick("Fill Guide is part of Pro", "La Guía de llenado está en Pro"),
     body: pick("Check conductor space in a raceway, with Box Fill included too.", "Consulta el espacio de los conductores en un conducto; también se incluye el llenado de cajas."),
     free: pick("Your Free tools remain available.", "Tus herramientas gratis siguen disponibles."),
     cancel: pick("Back to my tools", "Volver a mis herramientas"),
   };
-  if (name === "workpad" || destination === "/workpad") return {
+  if (destination === "/workpad") return {
     title: pick("Pin more calculations", "Guarda más cálculos fijados"),
     body: pick("Free includes up to 3 pins. Pro gives you room for more.", "Gratis incluye hasta 3 cálculos fijados. Pro te permite fijar más."),
     free: pick("Unpin one to save another. Your calculations stay available.", "Desmarca uno para fijar otro. Tus cálculos siguen disponibles."),
     cancel: pick("Back to Workpad", "Volver a Workpad"),
   };
-  if (name.includes("job") || destination === "/job-board") return {
+  if (destination === "/job-board") return {
     title: pick("Keep more jobs active", "Mantén más trabajos activos"),
     body: pick("Free includes one active list. Pro lets you work across multiple jobs.", "Gratis incluye una lista activa. Pro te permite trabajar con varios trabajos a la vez."),
     free: pick("Complete a list to start another. Existing lists stay available.", "Completa una lista para iniciar otra. Las listas existentes siguen disponibles."),
     cancel: pick("Back to my lists", "Volver a mis listas"),
   };
-  if (name.includes("bend") || destination === "/bending") return {
+  if (destination === "/bending") return {
     title: pick("More bends with Pro", "Más dobleces con Pro"),
-    body: pick("Add rolling offsets, saddles, back-to-back 90s and box offsets.", "Añade desplazamientos girados, silletas, dobleces de 90° consecutivos y desplazamientos de caja."),
-    free: pick("Stub-ups and standard offsets stay Free.", "Los dobleces de 90° simples y los desplazamientos estándar siguen gratis."),
+    body: pick("Add rolling offsets, saddles, back-to-back 90s and box offsets.", "Añade desplazamientos compuestos, silletas, dos 90° enfrentados y desplazamientos para caja."),
+    free: pick("Stub-ups and standard offsets stay Free. Advanced drafts stay saved and reopen with Pro.", "Los dobleces de 90° simples y los desplazamientos estándar siguen gratis. Los borradores avanzados se conservan y se abren con Pro."),
     cancel: pick("Back to Bending", "Volver a Doblado"),
   };
-  if (name.includes("panel") || name.includes("preset") || destination === "/panel-colors") return {
+  if (destination === "/panel-colors") return {
     title: pick("Save a custom panel preset", "Guarda un ajuste de panel personalizado"),
     body: pick("Pro lets you save new panel colors for each job.", "Con Pro puedes guardar nuevos colores de panel para cada trabajo."),
     free: pick("All three built-in systems and edits to saved presets are free.", "Los tres sistemas incluidos y la edición de ajustes guardados son gratis."),
     cancel: pick("Back to Panel Colors", "Volver a Colores de panel"),
   };
-  if (name === "practice" || destination.endsWith("/quiz")) return {
+  if (destination.endsWith("/quiz")) return {
     title: pick("Keep practicing with Pro", "Sigue practicando con Pro"),
     body: pick("Free includes one quiz set a day. Pro lets you start as many as you like.", "Gratis incluye un cuestionario al día. Pro te permite iniciar todos los que quieras."),
     free: pick("Lessons and your saved quiz reviews stay available.", "Las lecciones y las respuestas guardadas siguen disponibles."),
@@ -76,7 +76,7 @@ function restrictionCopy(feature: string | undefined, destination: string, spani
   return {
     title: pick("Keep every job moving", "Avanza en cada trabajo"),
     body: pick("Track multiple jobs, save more calculations and check fill or ampacity from your toolbox.", "Organiza varios trabajos, guarda más cálculos y consulta el llenado o la ampacidad desde tus herramientas."),
-    free: pick("Your saved work stays available in either mode.", "Tu trabajo guardado sigue disponible en ambos modos."),
+    free: pick("You keep your saved work. Advanced bend drafts require Pro to reopen.", "Conservas tu trabajo guardado. Necesitas Pro para abrir los borradores de dobleces avanzados."),
     cancel: pick("Keep using Free", "Seguir con Gratis"),
   };
 }
@@ -84,11 +84,11 @@ function restrictionCopy(feature: string | undefined, destination: string, spani
 export default function ProScreen() {
   const { t, locale, language } = useI18n();
   const beta = useBetaAccess();
-  const { returnTo, from, feature } = useLocalSearchParams<{ returnTo?: string; from?: string; feature?: string }>();
+  const { returnTo, from } = useLocalSearchParams<{ returnTo?: string; from?: string }>();
   const navigation = getBetaProNavigation(returnTo, from);
   const cancelTo = navigation.cancelTo;
   const copy = (en: string, es: string) => language === "es" ? es : en;
-  const context = restrictionCopy(feature, navigation.returnTo, language === "es");
+  const context = restrictionCopy(navigation.returnTo, language === "es");
   const s = useStyles();
   const [state, setState] = useState<State>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
@@ -117,8 +117,25 @@ export default function ProScreen() {
   const recordDate = record ? new Date(record.asOf).toLocaleString(locale, {
     year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
   }) : "";
-  function closeOffer() { if (!busy) router.dismissTo(cancelTo as Href); }
-  function openRequestedTool() { router.dismissTo(navigation.returnTo as Href); }
+  const leaving = useRef(false);
+  function closeOffer() {
+    if (busy || leaving.current) return;
+    leaving.current = true;
+    router.dismissTo(cancelTo as Href);
+  }
+  const openRequestedTool = useCallback(() => {
+    if (leaving.current) return;
+    leaving.current = true;
+    if (navigation.returnTo === "/bending") {
+      const bend = beta.takeRequestedBend(navigation.returnTo);
+      if (bend) void benderPreferences.setValue(current => ({ ...current, bend }));
+    }
+    router.dismissTo(navigation.returnTo as Href);
+  }, [beta, navigation.returnTo]);
+  // Wait for the provider to confirm Pro before changing any bend selection.
+  useEffect(() => {
+    if (navigation.returnTo === "/bending" && outcome === "active" && beta.ready && active) openRequestedTool();
+  }, [active, beta.ready, navigation.returnTo, outcome, openRequestedTool]);
   const displayed = state.status === "ready" ? state.plans.find(plan => plan.id === selected) : undefined;
   const canBuy = !busy && beta.ready && selected !== null && (beta.enabled ||
     (!!displayed && subscription.checkoutEnabled && !subscription.checking &&
@@ -147,7 +164,11 @@ export default function ProScreen() {
     if (busy) return;
     if (active) { openRequestedTool(); return; }
     if (!canBuy) return;
-    if (beta.enabled) { beta.setMode("pro"); openRequestedTool(); }
+    if (beta.enabled) {
+      beta.setMode("pro");
+      if (navigation.returnTo === "/bending") setOutcome("active");
+      else openRequestedTool();
+    }
     else if (displayed) void perform({ kind: "purchase", plan: displayed });
   }
   function openPolicy(url: string) {
@@ -184,7 +205,7 @@ export default function ProScreen() {
           {statusPreview ? <Text style={s.caption}>{copy("Subscription checks require the installed iPhone app.", "Usa la app instalada en el iPhone para consultar tu suscripción.")}</Text> : null}
           {subscription.ready && !subscription.checking && subscription.phase === "unconfirmed" ? <>
             <Text style={s.noticeTitle}>{t("Unable to confirm now")}</Text>
-            <Text style={s.caption}>{copy("Your free tools and saved work remain available.", "Tus herramientas gratis y tu trabajo guardado siguen disponibles.")}</Text>
+            <Text style={s.caption}>{copy("Free tools still work. Your data stays saved while we verify Pro access.", "Puedes usar las herramientas gratis. Tus datos se conservan mientras verificamos el acceso a Pro.")}</Text>
           </> : null}
           {record ? <View style={s.record}>
             <Text style={s.noticeTitle}>{historicalRecord

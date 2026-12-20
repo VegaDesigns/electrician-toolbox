@@ -26,10 +26,10 @@ export function useLeaveGuard(hasUnsavedChanges: boolean) {
     if (hasUnsavedChanges) setPending(() => action);
     else action();
   }
-  const dialog = <Modal transparent animationType="fade" visible={!!pending} onRequestClose={() => setPending(null)}>
-    <SafeAreaView style={styles.overlay}>
+  const dialog = <Modal transparent animationType="fade" visible={!!pending} accessibilityLabel={t("Leave with unsaved changes?")} onRequestClose={() => setPending(null)}>
+    <SafeAreaView accessibilityViewIsModal style={styles.overlay}>
       <View style={styles.sheet}><ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.title}>{t("Leave with unsaved changes?")}</Text>
+        <Text accessibilityRole="header" style={styles.title}>{t("Leave with unsaved changes?")}</Text>
         <Text style={styles.body}>{t("Keep editing to finish or retry saving. Leaving may discard unfinished entry text. Changes that could not be saved can be lost if you close the app.")}</Text>
         <FeedbackPressable accessibilityRole="button" onPress={() => setPending(null)} style={styles.primary}><Text style={styles.primaryText}>{t("Keep editing")}</Text></FeedbackPressable>
         <FeedbackPressable accessibilityRole="button" onPress={() => { const action = pending; setPending(null); action?.(); }} style={styles.button}><Text style={styles.body}>{t("Leave anyway")}</Text></FeedbackPressable>

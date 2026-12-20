@@ -51,8 +51,10 @@ export const usePreviewStyles = defineStyles(({ colors: Colors }) => ({
   stepName: { fontSize: FontSize.label, textAlign: "center", fontWeight: "500", color: Colors.textMuted },
   amber: { color: Colors.primary },
   calculation: { flex: 1, fontVariant: ["tabular-nums"], fontWeight: "600", color: Colors.text },
-  summary: { marginTop: 18, marginBottom: Space.md },
+  summary: { marginTop: 3, marginBottom: Space.md },
   summaryTitle: { color: Colors.text, fontSize: 19, letterSpacing: -0.48, fontWeight: "600" },
+  inlineTitle: { color: Colors.text, fontSize: FontSize.body, fontWeight: "600", maxWidth: "40%" },
+  inlineValue: { textAlign: "right" },
   resultRow: { flexDirection: "row", alignItems: "center", gap: Space.xs },
   legend: { color: Colors.textMuted, fontSize: FontSize.label, lineHeight: 20 },
   copy: {

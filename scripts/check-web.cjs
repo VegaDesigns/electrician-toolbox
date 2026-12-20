@@ -161,8 +161,9 @@ const exampleList = { id: 'test-list', title: 'Hallway materials', lines: [{ id:
     await button(p, 'Add one device').click();
     await button(p, 'Increase #12 wire quantity').click();
     await p.getByRole('tab', { name: 'Conduit', exact: true }).click();
-    await button(p, 'Edit #12 wire quantity, current value 4').waitFor();
-    assert.equal(await button(p, 'Remove this wire row').count(), 2);
+    await button(p, 'Edit #12 wire quantity, row 1, current value 4').waitFor();
+    await button(p, 'Edit #12 wire quantity, row 2, current value 1').waitFor();
+    assert.equal(await p.getByRole('button', { name: /^Remove wire row [12], #12$/ }).count(), 2);
     await p.getByRole('tab', { name: 'Box', exact: true }).click();
     await button(p, 'Largest wire attached to devices #12').waitFor();
     await button(p, 'Edit #12 wire quantity, current value 4').waitFor();
@@ -170,7 +171,7 @@ const exampleList = { id: 'test-list', title: 'Hallway materials', lines: [{ id:
     await button(p, 'Edit #12 wire quantity, current value 3').waitFor();
     assert.equal(await button(p, 'Largest wire attached to devices #12').count(), 0);
     await p.getByRole('tab', { name: 'Conduit', exact: true }).click();
-    await button(p, 'Edit #12 wire quantity, current value 4').waitFor();
+    await button(p, 'Edit #12 wire quantity, row 1, current value 4').waitFor();
     await button(p, 'Reset conduit calculation').click();
     await button(p, 'Edit #12 wire quantity, current value 3').waitFor();
     return { bothDraftsRetained: true, resetsIndependent: true };
@@ -267,7 +268,14 @@ const exampleList = { id: 'test-list', title: 'Hallway materials', lines: [{ id:
     return { browserBackDraftRestored: true };
   });
   await run('list-undo-and-copy', async p => {
-    await p.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await p.addInitScript(() => {
+      let copied = '';
+      Object.defineProperty(navigator, 'clipboard', { value: {
+        writeText: async text => { copied = text; },
+        readText: async () => copied,
+      } });
+      document.execCommand = () => false;
+    });
     await seed(p, { [listKey]: { lists: [exampleList] } });
     await button(p, 'Jobsite Lists').click();
     await p.getByRole('button', { name: /Hallway materials/ }).click();
@@ -305,13 +313,23 @@ const exampleList = { id: 'test-list', title: 'Hallway materials', lines: [{ id:
     return { dictionaryCount: expected, favoritesVisible: ids.length };
   });
   await run('home-large-text', async p => {
+    await p.setViewportSize({ width: 320, height: 667 });
     await p.goto(base); await button(p, 'Workpad').waitFor();
-    await p.evaluate(() => {
-      for (const e of document.querySelectorAll('div,span')) if ([...e.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim())) {
-        const s = getComputedStyle(e); e.style.fontSize = parseFloat(s.fontSize) * 1.5 + 'px';
-        if (s.lineHeight !== 'normal') e.style.lineHeight = parseFloat(s.lineHeight) * 1.5 + 'px';
+    const enlarge = () => p.evaluate(() => {
+      for (const e of document.querySelectorAll('div,span,h1,h2,h3,h4,h5,h6')) if (!e.dataset.enlarged && [...e.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim())) {
+        const s = getComputedStyle(e), line = parseFloat(s.lineHeight);
+        e.dataset.enlarged = 'true';
+        e.style.fontSize = parseFloat(s.fontSize) * 1.5 + 'px';
+        if (line) e.style.lineHeight = line * 1.5 + 'px';
       }
     });
+    await enlarge();
+    await p.waitForFunction(() => {
+      const line = Array.from(document.querySelectorAll('div,span')).find(e =>
+        !e.children.length && e.innerText === 'Materials & notes');
+      return line && line.clientWidth > 0 && line.scrollWidth <= line.clientWidth + 2;
+    });
+    await enlarge(); // Include newly mounted rows when switching from a grid.
     const clipped = await p.getByRole('button').evaluateAll(es => es.filter(e => e.scrollHeight > e.clientHeight + 2).map(e => e.getAttribute('aria-label')));
     assert.deepEqual(clipped, []);
     await p.screenshot({ path: path.join(out, 'fixed-home-larger-text.png') });

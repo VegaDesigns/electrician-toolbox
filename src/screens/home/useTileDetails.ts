@@ -4,7 +4,8 @@ import { useI18n } from "../../i18n";
 import { useBetaAccess } from "../../beta";
 import { tools, type ToolId } from "../../toolbox";
 import { loadCalcHistory } from "../../utils/storage/calcHistory";
-import { loadPanelColorPreferences } from "../../utils/storage/panelColorPreferences";
+import { loadPanelColorPreferencesForReview } from "../../utils/storage/panelColorPreferences";
+import { isPanelPresetValid } from "../../utils/panelColors/presetValidation";
 import { BUILT_IN_PANEL_SCHEMES } from "../../utils/panelColors/phase";
 import { BENDS } from "../../utils/bending/bending";
 import { BENDER_SIZES } from "../../utils/bending/setup";
@@ -40,9 +41,9 @@ export function useTileDetails() {
         !latest || item.createdAt > latest.createdAt ? item : latest, undefined);
       if (last?.result) show("workpad", { detail: last.result });
     }).catch(() => {});
-    loadPanelColorPreferences().then(p => {
+    loadPanelColorPreferencesForReview().then(p => {
       const preset = [...BUILT_IN_PANEL_SCHEMES, ...p.customSchemes].find(s => s.id === p.selectedSchemeId);
-      if (preset) show("panel-colors", { detail: preset.voltageSystem });
+      if (preset && isPanelPresetValid(preset)) show("panel-colors", { detail: preset.voltageSystem });
     }).catch(() => {});
     const current = materialListsStore.getSnapshot();
     (current.ready ? Promise.resolve(current.value) : loadMaterialLists()).then(lists => {

@@ -1,3 +1,5 @@
+import type { Bend } from "../utils/bending/bending";
+
 const returnPaths = new Set([
   "/", "/settings", "/workpad", "/panel-colors", "/job-board", "/conduit-fill", "/box-fill",
   "/wire-guide", "/trade-talk", "/bending", "/learn-practice",
@@ -26,4 +28,23 @@ export function getBetaProNavigation(requestedPath: unknown, originPath?: unknow
 export function getBetaFeatureTitle(value: unknown): string {
   if (typeof value !== "string" || !value.trim() || value.length > 120) return "WirIQ Pro";
   return Object.hasOwn(featureTitles, value) ? featureTitles[value] : value;
+}
+
+/** An offer can resume one existing advanced draft. A URL never supplies the bend or grants access. */
+export function requestedBendAfterUpgrade(
+  requested: unknown,
+  destination: string,
+  access: { ready: boolean; isPro: boolean },
+): Bend | null {
+  if (!access.ready || !access.isPro || destination !== "/bending") return null;
+  switch (requested) {
+    case "rolling":
+    case "saddle3":
+    case "saddle4":
+    case "back":
+    case "box":
+      return requested;
+    default:
+      return null;
+  }
 }

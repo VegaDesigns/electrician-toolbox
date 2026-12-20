@@ -6,7 +6,7 @@ import * as SystemUI from "expo-system-ui";
 import { getLocales } from "expo-localization";
 import { resolveLanguage, translate } from "../i18n/core";
 import { themeCatalog } from "./color";
-import { createAppearanceStore, defaultAppearance, resolveMode, type AppearancePreferences } from "./preferences";
+import { createAppearanceStore, defaultAppearance, FavoritesConflict, resolveMode, type AppearanceChange, type AppearancePreferences } from "./preferences";
 
 const store = createAppearanceStore(AsyncStorage);
 registerStorageParticipant({ settle: store.settle, reset: () => {} });
@@ -17,7 +17,14 @@ function makeTheme(preferences: AppearancePreferences, system: string | null | u
 }
 export type AppTheme = ReturnType<typeof makeTheme>;
 type LoadState = "loading" | "failed" | "retrying" | "loaded";
-type ThemeContextValue = { theme: AppTheme; reduceMotion: boolean; preferences: AppearancePreferences; setAppearance: (next: Partial<Omit<AppearancePreferences, "version">>) => void; error: string | null; loadFailed: boolean; retrySave: () => void; };
+type ThemeContextValue = {
+  theme: AppTheme; reduceMotion: boolean; preferences: AppearancePreferences;
+  setAppearance: (next: AppearanceChange, editedFrom?: AppearancePreferences) => void;
+  error: "load" | "save" | "favorites" | null;
+  readOnly: boolean;
+  retrySave: () => void;
+  reloadFavorites: () => void;
+};
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const system = useColorScheme();
@@ -27,10 +34,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const current = useRef<AppearancePreferences | null>(null);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const ready = loadState !== "loading";
-  const loadFailed = loadState === "failed" || loadState === "retrying";
   const [reduceMotion, setReduceMotion] = useState(true);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const error = loadState === "failed" ? "Couldn’t load appearance. Your saved settings are unchanged." : saveError;
+  const [saveError, setSaveError] = useState<"save" | "favorites" | null>(null);
+  const error = loadState === "failed" ? "load" : saveError;
+  const readOnly = loadState !== "loaded" || saveError === "favorites";
+  const pending = useRef<AppearanceChange>({});
+  const editorBase = useRef<AppearancePreferences | undefined>(undefined);
   const revision = useRef(0);
   const theme = useMemo(() => makeTheme(preferences, system), [preferences, system]);
   useEffect(() => {
@@ -69,24 +78,50 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       document.body.style.backgroundColor = theme.colors.bg;
     }
   }, [ready, preferences.mode, theme.mode, theme.colors.bg]);
-  const persist = useCallback((next: AppearancePreferences) => {
+  const persist = useCallback(() => {
     const request = ++revision.current;
     setSaveError(null);
-    store.save(next).catch(() => { if (request === revision.current) setSaveError("Settings changed, but couldn’t be saved. Try saving again."); });
+    store.save(pending.current, editorBase.current).then(saved => {
+      if (request !== revision.current) return;
+      pending.current = {};
+      editorBase.current = undefined;
+      current.current = saved;
+      setPreferences(saved);
+    }, reason => {
+      if (request !== revision.current) return;
+      if (reason instanceof FavoritesConflict) {
+        // "Save my favorites" consents to replacing only this revision.
+        editorBase.current = reason.saved;
+        setSaveError("favorites");
+      } else setSaveError("save");
+    });
   }, []);
-  const setAppearance = useCallback((next: Partial<Omit<AppearancePreferences, "version">>) => {
-    if (!current.current || isStoragePreparing()) return;
-    const value = { ...current.current, ...next }; current.current = value; setPreferences(value); persist(value);
-  }, [persist]);
+  const setAppearance = useCallback((next: AppearanceChange, editedFrom?: AppearancePreferences) => {
+    if (readOnly || !current.current || isStoragePreparing()) return;
+    // Include unacknowledged edits on retry, never unrelated values from a stale tab.
+    pending.current = { ...pending.current, ...next };
+    if (editedFrom) editorBase.current ??= editedFrom;
+    current.current = { ...current.current, ...next };
+    setPreferences(current.current);
+    persist();
+  }, [persist, readOnly]);
   const retrySave = useCallback(() => {
     if (isStoragePreparing()) return;
     if (loadState === "failed") {
       setLoadState(state => state === "failed" ? "retrying" : state);
     } else if (saveError && current.current) {
-      persist(current.current);
+      persist();
     }
   }, [loadState, persist, saveError]);
-  const value = useMemo(() => ({ theme, reduceMotion, preferences, setAppearance, error, loadFailed, retrySave }), [theme, reduceMotion, preferences, setAppearance, error, loadFailed, retrySave]);
+  const reloadFavorites = useCallback(() => {
+    if (isStoragePreparing() || saveError !== "favorites") return;
+    delete pending.current.favorites;
+    delete pending.current.favoriteLayout;
+    editorBase.current = undefined;
+    persist();
+  }, [persist, saveError]);
+  const value = useMemo<ThemeContextValue>(() => ({ theme, reduceMotion, preferences, setAppearance, error, readOnly, retrySave, reloadFavorites }),
+    [theme, reduceMotion, preferences, setAppearance, error, readOnly, retrySave, reloadFavorites]);
   const startupLanguage = resolveLanguage(preferences.language, getLocales().map(locale => locale.languageTag));
   return <ThemeContext.Provider value={value}>{ready ? children : <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.bg }}><ActivityIndicator color={theme.colors.primary} accessibilityLabel={translate("Loading appearance", {}, startupLanguage)} /></View>}</ThemeContext.Provider>;
 }

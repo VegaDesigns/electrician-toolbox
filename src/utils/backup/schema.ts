@@ -1,6 +1,7 @@
 import { isFavoriteSet } from "../../toolbox";
 import { themeIds } from "../../theme/preferences";
-import { ANGLES, BENDS } from "../bending/bending";
+import { parseBenderSetup } from "../bending/setup";
+import { decodeJobBoard } from "../jobBoard/jobBoard";
 import { decodeLists } from "../jobBoard/materialLists";
 import { validatePanelBackup } from "../panelColors/presetValidation";
 import { MAX_SAVED_FIELD_CHARS } from "../storage/limits";
@@ -9,6 +10,7 @@ import { getAmpacityRows } from "../wireGuide/ampacity";
 export const BACKUP_FORMAT = "electrician-toolbox-backup";
 export const BACKUP_VERSION = 1;
 export const MAX_BACKUP_BYTES = 5 * 1024 * 1024;
+export const MAX_BACKUP_RECORD_NODES = 100_000;
 export const DATA_KEYS = [
   "electrician-toolbox:material-lists:v1", "electrician-toolbox:panel-colors:v1",
   "electrician-toolbox:calc-history:v1", "electrician-toolbox:preferences:v1",
@@ -30,6 +32,38 @@ const oneOf = (value: unknown, options: readonly string[]) => typeof value === "
 function check(condition: unknown, detail = "The backup contains unsupported or damaged saved data."): asserts condition {
   if (!condition) throw new Error(detail);
 }
+
+/** JSON.parse silently keeps the last occurrence of a duplicate name. Validate
+ * the spelling of each key (including escapes) before trusting a replacement.
+ * JSON.parse handles the grammar, so the scan only tracks object scope and
+ * skips complete string tokens. It never interprets punctuation in user notes. */
+export function readUniqueJson(raw: string): unknown {
+  const parsed: unknown = JSON.parse(raw);
+  const objects: Set<string>[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === "{") {
+      check(objects.length <= 24);
+      objects.push(new Set());
+    } else if (raw[i] === "}") objects.pop();
+    else if (raw[i] === '"') {
+      const start = i++;
+      let escaped = false;
+      while (i < raw.length && raw[i] !== '"') {
+        if (raw[i] === "\\") { escaped = true; i++; }
+        i++;
+      }
+      let next = i + 1;
+      while (next < raw.length && raw.charCodeAt(next) <= 32) next++;
+      if (raw[next] === ":") {
+        const key: string = escaped ? JSON.parse(raw.slice(start, i + 1)) : raw.slice(start + 1, i);
+        const parent = objects[objects.length - 1];
+        check(!parent.has(key));
+        parent.add(key);
+      }
+    }
+  }
+  return parsed;
+}
 export function utf8Length(text: string) {
   let length = 0;
   for (const character of text) { const code = character.codePointAt(0)!; length += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4; }
@@ -38,7 +72,7 @@ export function utf8Length(text: string) {
 function checkTree(value: unknown) {
   let nodes = 0;
   function visit(item: unknown, depth: number) {
-    check(++nodes <= 100000 && depth <= 24, "The backup is too complex to safely open.");
+    check(++nodes <= MAX_BACKUP_RECORD_NODES && depth <= 24, "The backup is too complex to safely open.");
     if (typeof item === "string") check(item.length <= MAX_SAVED_FIELD_CHARS, "A saved field in this backup is too large.");
     if (Array.isArray(item)) item.forEach(child => visit(child, depth + 1));
     else if (object(item)) Object.entries(item).forEach(([key, child]) => {
@@ -66,32 +100,19 @@ function validateHistory(value: unknown) {
       oneOf(item.resultKind, ["number", "measure"]) && finite(item.rawValue));
   });
 }
-function validateBender(value: unknown) {
-  check(object(value) && object(value.settings) && object(value.drafts));
-  const settings = value.settings;
-  check(finite(settings.size) && Number.isInteger(settings.size) && settings.size >= 0 && settings.size < 4);
-  check(finite(settings.deduction) && settings.deduction > 0 && settings.deduction <= 48);
-  check([8, 16, 32].includes(Number(settings.precision)) && typeof settings.precision === "number");
-  check(oneOf(settings.method, ["field", "geometry"]) && BENDS.some(bend => bend.id === value.bend));
-  for (const bend of BENDS) {
-    const draft = value.drafts[bend.id]; check(object(draft));
-    check(["height", "roll", "bridge", "span", "location"].every(key => typeof draft[key] === "string" && draft[key].length < 40));
-    check(ANGLES.some(angle => angle === draft.angle) && (draft.center === 45 || draft.center === 60));
-  }
-}
 export function validateRecords(records: BackupRecords) {
   for (const key of DATA_KEYS) {
     const raw = records[key];
     if (raw === null) continue;
     let value: unknown;
-    try { value = JSON.parse(raw); checkTree(value); }
+    try { value = readUniqueJson(raw); checkTree(value); }
     catch { throw new Error(`The saved-data section “${sectionName(key)}” is damaged or too large. No data was changed.`); }
     try {
       if (key === DATA_KEYS[0]) decodeLists(raw);
       else if (key === DATA_KEYS[1]) validatePanelBackup(raw);
       else if (key === DATA_KEYS[2]) validateHistory(value);
       else if (key === DATA_KEYS[3]) check(object(value) && precisions.includes(value.precision as string | number));
-      else if (key === DATA_KEYS[4]) validateBender(value);
+      else if (key === DATA_KEYS[4]) parseBenderSetup(value);
       else if (key === DATA_KEYS[5]) {
         check(object(value) && (value.material === "copper" || value.material === "aluminum"));
         check(getAmpacityRows(value.material).some(row => row.size === value.size));
@@ -108,23 +129,7 @@ export function validateRecords(records: BackupRecords) {
         check(value.favoriteLayout === undefined || oneOf(value.favoriteLayout, ["auto", "featured", "grid"]));
         check(value.startScreen === undefined || oneOf(value.startScreen, ["favorites", "all"]));
       }
-      else {
-        // Retained earlier Job Board is archived, not converted into current lists.
-        check(object(value) && Array.isArray(value.jobs) && Array.isArray(value.items));
-        check(value.jobs.every(job => object(job) && typeof job.id === "string" && typeof job.name === "string" && finite(job.createdAt)));
-        const ids = new Set<string>();
-        for (const item of value.items) {
-          check(object(item) && typeof item.id === "string" && !ids.has(item.id)); ids.add(item.id);
-          check(oneOf(item.kind, ["note", "material", "punch", "task"]) && oneOf(item.status, ["open", "done"]) && oneOf(item.priority, ["low", "normal", "high"]));
-          check(["title", "location", "notes", "unit"].every(field => typeof item[field] === "string"));
-          check(item.jobId === null || typeof item.jobId === "string");
-          check(item.waitingOn === undefined || typeof item.waitingOn === "string");
-          check(item.dueOn === null || typeof item.dueOn === "string" || item.dueOn === undefined && (item.due === undefined || oneOf(item.due, ["none", "today", "tomorrow"])));
-          check((item.estimateMinutes === null || finite(item.estimateMinutes)) && finite(item.quantity) && finite(item.createdAt) && finite(item.updatedAt) && (item.completedAt === null || finite(item.completedAt)));
-          check(Array.isArray(item.checklist) && item.checklist.every(line => object(line) && typeof line.id === "string" && typeof line.label === "string" && typeof line.done === "boolean"));
-          check(Array.isArray(item.materials) && item.materials.every(line => object(line) && typeof line.id === "string" && typeof line.name === "string" && finite(line.quantity) && typeof line.unit === "string" && typeof line.collected === "boolean"));
-        }
-      }
+      else decodeJobBoard(value);
     } catch { throw new Error(`The saved-data section “${sectionName(key)}” is not supported. No data was changed.`); }
   }
 }
@@ -134,13 +139,19 @@ export function sectionName(key: DataKey) {
 export function parseBackup(text: string): ToolboxBackup {
   check(text.length <= MAX_BACKUP_BYTES && utf8Length(text) <= MAX_BACKUP_BYTES, "Choose a backup smaller than 5 MB.");
   let value: unknown;
-  try { value = JSON.parse(text); } catch { throw new Error("This file is not a readable Toolbox backup. No data was changed."); }
+  try { value = readUniqueJson(text); } catch { throw new Error("This file is not a readable Toolbox backup. No data was changed."); }
   check(object(value) && value.format === BACKUP_FORMAT, "This file is not an Electrician Toolbox backup.");
   check(value.version === BACKUP_VERSION, "This backup uses a different format version. Update the app before trying it.");
-  check(typeof value.createdAt === "string" && Number.isFinite(Date.parse(value.createdAt)), "The backup date is invalid.");
-  check(typeof value.appVersion === "string" && value.appVersion.length <= 80, "The backup app version is invalid.");
+  // Some engines normalize impossible calendar dates into the following month.
+  const date = typeof value.createdAt === "string" ? value.createdAt : "";
+  const day = date.slice(0, 10);
+  check(/^\d{4}-\d{2}-\d{2}(?:T|$)/.test(date) && Number.isFinite(Date.parse(date)) &&
+    Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0, 10) === day, "The backup date is invalid.");
+  check(typeof value.appVersion === "string" && value.appVersion.trim() && value.appVersion.length <= 80 &&
+    !/[\r\n\t\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(value.appVersion) &&
+    [...value.appVersion].every(char => char.charCodeAt(0) >= 32), "The backup app version is invalid.");
   validateRecordEnvelope(value.records); validateRecords(value.records);
-  return value as ToolboxBackup;
+  return { format: BACKUP_FORMAT, version: BACKUP_VERSION, createdAt: date, appVersion: value.appVersion, records: value.records };
 }
 export function makeBackup(records: BackupRecords, appVersion: string, now = new Date()): ToolboxBackup {
   return parseBackup(JSON.stringify({ format: BACKUP_FORMAT, version: BACKUP_VERSION, createdAt: now.toISOString(), appVersion, records }));
@@ -156,6 +167,7 @@ export function backupSummary(backup: ToolboxBackup) {
     panelPresets: (read(DATA_KEYS[1])?.customSchemes.length ?? 0) as number,
     calculations: history.length as number,
     favoriteTerms: (read(DATA_KEYS[6])?.favoriteIds.length ?? 0) as number,
+    legacyJobs: (legacy?.jobs.length ?? 0) as number,
     legacyItems: (legacy?.items.length ?? 0) as number,
     includesLegacy: legacy !== null,
   };

@@ -3,7 +3,8 @@ import test from "node:test";
 import { DATA_KEYS } from "../utils/backup/schema";
 import { BETA_ACCESS_STORAGE_KEY, decodeBetaAccessMode, getBetaProNavigation, hasBetaProAccess, safeBetaReturnPath } from "./fieldTestAccess";
 import { createStorageAccess } from "../utils/storage/access";
-import { createBetaModeStorage } from "./modeStorage";
+import { createBetaModeSession, createBetaModeStorage } from "./modeStorage";
+import { requestedBendAfterUpgrade } from "./navigation";
 
 test("production access cannot come from a saved test mode", () => {
   assert.equal(hasBetaProAccess(false, "free"), false);
@@ -40,6 +41,19 @@ test("Home tool offers upgrade to the tool but cancel to Home; Settings offers k
 test("partial premium-action offers return to their original usable Free screen", () => {
   for (const path of ["/workpad", "/job-board", "/panel-colors", "/bending"]) {
     assert.deepEqual(getBetaProNavigation(path, path), { returnTo: path, cancelTo: path });
+  }
+});
+
+test("only confirmed Pro can resume one of the five requested advanced bends", () => {
+  const active = { ready: true, isPro: true };
+  for (const bend of ["rolling", "saddle3", "saddle4", "back", "box"]) {
+    assert.equal(requestedBendAfterUpgrade(bend, "/bending", active), bend);
+    assert.equal(requestedBendAfterUpgrade(bend, "/bending", { ready: false, isPro: true }), null);
+    assert.equal(requestedBendAfterUpgrade(bend, "/bending", { ready: true, isPro: false }), null);
+    assert.equal(requestedBendAfterUpgrade(bend, "/settings", active), null);
+  }
+  for (const invalid of ["stub", "offset", "", null, undefined, ["rolling"], "/bending?bend=rolling", "arbitrary"]) {
+    assert.equal(requestedBendAfterUpgrade(invalid, "/bending", active), null);
   }
 });
 
@@ -92,4 +106,67 @@ test("test-preference storage failures remain retryable and never write an inval
   assert.deepEqual(written, []);
   await testPreference.write("pro");
   assert.deepEqual(JSON.parse(written[0]), { version: 1, mode: "pro" });
+});
+
+test("sibling refresh relocks a Pro session without writing back or losing readiness", async () => {
+  let saved: string | null = JSON.stringify({ version: 1, mode: "pro" });
+  let writes = 0;
+  const session = createBetaModeSession(createBetaModeStorage({
+    async getItem() { return saved; }, async setItem() { writes++; },
+  }));
+  for (const replacement of [JSON.stringify({ version: 1, mode: "free" }), null, "{bad"]) {
+    saved = JSON.stringify({ version: 1, mode: "pro" });
+    await session.refresh();
+    assert.equal(session.getSnapshot().mode, "pro");
+    saved = replacement;
+    const reading = session.refresh();
+    assert.equal(session.getSnapshot().ready, true);
+    await reading;
+    assert.deepEqual(session.getSnapshot(), { mode: "free", ready: true, persistenceError: false });
+  }
+  assert.equal(writes, 0);
+});
+
+test("a delayed Pro read cannot override a newer sibling read or a local Free selection", async () => {
+  for (const local of [false, true]) {
+    const pending = Promise.withResolvers<"pro">();
+    const started = Promise.withResolvers<void>();
+    let reads = 0;
+    const session = createBetaModeSession({
+      async read() {
+        if (reads++) return "free";
+        started.resolve();
+        return pending.promise;
+      },
+      async write() {},
+    });
+    const stale = session.refresh();
+    await started.promise;
+    if (local) await session.setMode("free");
+    else await session.refresh();
+    pending.resolve("pro");
+    await stale;
+    assert.deepEqual(session.getSnapshot(), { mode: "free", ready: true, persistenceError: false });
+  }
+});
+
+test("focus preserves a failed session downgrade until a retry succeeds", async () => {
+  let saved = JSON.stringify({ version: 1, mode: "pro" });
+  let fail = true;
+  const session = createBetaModeSession(createBetaModeStorage({
+    async getItem() { return saved; },
+    async setItem(_key, value) { if (fail) throw Error("read-only"); saved = value; },
+  }));
+  await session.refresh();
+  const write = session.setMode("free");
+  assert.equal(session.getSnapshot().mode, "free");
+  await Promise.all([write, session.refresh()]);
+  await session.refresh();
+  assert.deepEqual(session.getSnapshot(), { mode: "free", ready: true, persistenceError: true });
+  fail = false;
+  await session.setMode("free");
+  assert.deepEqual(session.getSnapshot(), { mode: "free", ready: true, persistenceError: false });
+  saved = JSON.stringify({ version: 1, mode: "pro" });
+  await session.refresh();
+  assert.equal(session.getSnapshot().mode, "pro");
 });

@@ -6,7 +6,7 @@ import { FeedbackPressable as Pressable } from "../../components/FeedbackPressab
 import { BackButton } from "../../components/BackButton";
 import { Space } from "../../theme/tokens";
 import { useAppTheme } from "../../theme";
-import * as Clipboard from "expo-clipboard";
+import { copyText } from "../../utils/copyText";
 import * as Haptics from "expo-haptics";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, Share, Text, TextInput, View } from "react-native";
@@ -37,9 +37,11 @@ import { FIELD_TOO_LONG, validQuantityInput } from "../../utils/jobBoard/materia
 import { MAX_SAVED_FIELD_CHARS } from "../../utils/storage/limits";
 import { useLeaveGuard } from "../../hooks/useLeaveGuard";
 import { ListCheck, ListProgress } from "./ListDetails";
+import { progressPercent } from "./jobSummary";
 import { useStyles } from "./styles";
 
 type BoardView = "today" | "materials" | "jobs" | "done";
+type SaveMode = "immediate" | "draft";
 
 const KINDS: WorkItemKind[] = ["task", "material", "note"];
 const TABS: { id: BoardView; label: string }[] = [
@@ -107,15 +109,17 @@ export default function JobBoardScreen() {
   const [quickTitle, setQuickTitle] = useState("");
   const [savedMessage, setSavedMessage] = useState("");
   const [draft, setDraft] = useState<WorkItem | null>(null);
+  const [draftSaveFailed, setDraftSaveFailed] = useState(false);
   const [checklistText, setChecklistText] = useState("");
   const [materialText, setMaterialText] = useState("");
   const [attachedQuantity, setAttachedQuantity] = useState(1);
   const [attachedUnit, setAttachedUnit] = useState("ea");
   const [materialJobId, setMaterialJobId] = useState<string | null>(null);
-  const [shareError, setShareError] = useState("");
-  const [shareFeedback, setShareFeedback] = useState("");
   const [newJobName, setNewJobName] = useState("");
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const shareScope = useMemo(() => ({ data, view, materialJobId, selectedJobId, language }),
+    [data, view, materialJobId, selectedJobId, language]);
+  const [shareResult, setShareResult] = useState<{ scope: typeof shareScope; message: string; error: boolean } | null>(null);
   const leaveGuard = useLeaveGuard(saving || (loaded && !!saveError) || !!quickTitle.trim() || !!materialName.trim() || !!newJobName.trim());
   const noteTooLong = (draft?.notes?.length ?? 0) > MAX_SAVED_FIELD_CHARS;
   const invalidCount = !!draft && (
@@ -145,22 +149,33 @@ export default function JobBoardScreen() {
     return () => { void saveQueue.current.finally(unregister); };
   }, []);
 
-  function commitBoard(next: JobBoardData | ((current: JobBoardData) => JobBoardData)): Promise<boolean> {
+  function commitBoard(next: JobBoardData | ((current: JobBoardData) => JobBoardData), mode: SaveMode = "immediate"): Promise<boolean> {
     if (!loaded || isStoragePreparing()) return Promise.resolve(false);
-    unsaved.current = true;
     const board = typeof next === "function" ? next(dataRef.current) : next;
-    dataRef.current = board;
-    setBoardData(board);
+    // A failed editor save must stay cancelable. Keep both the board and any
+    // earlier board-level Retry intact until this draft is actually stored.
+    if (mode === "immediate") {
+      unsaved.current = true;
+      dataRef.current = board;
+      setBoardData(board);
+      setSaveError("");
+    }
     const version = ++revision.current;
     setSaving(true);
-    setSaveError("");
     const result = saveQueue.current.then(async () => {
       try {
         await saveJobBoard(board);
-        if (version === revision.current) { unsaved.current = false; setSaveError(""); }
+        if (version === revision.current) {
+          if (mode === "draft") {
+            dataRef.current = board;
+            setBoardData(board);
+          }
+          unsaved.current = false;
+          setSaveError("");
+        }
         return true;
       } catch {
-        if (version === revision.current) setSaveError(t("Changes aren't saved yet. Keep this screen open and retry."));
+        if (version === revision.current && mode === "immediate") setSaveError("Changes aren't saved yet. Keep this screen open and retry.");
         return false;
       } finally {
         if (version === revision.current) setSaving(false);
@@ -171,6 +186,7 @@ export default function JobBoardScreen() {
   }
 
   function openItem(item: WorkItem) {
+    setDraftSaveFailed(false);
     setChecklistText(""); setMaterialText(""); setAttachedQuantity(1); setAttachedUnit("ea");
     setDraft({ ...item, checklist: [...item.checklist], materials: [...item.materials] });
   }
@@ -206,11 +222,11 @@ export default function JobBoardScreen() {
     });
   }
 
-  function updateItem(next: WorkItem) {
+  function updateItem(next: WorkItem, mode: SaveMode = "immediate") {
     return commitBoard((current) => ({
       ...current,
       items: current.items.map((item) => item.id === next.id ? next : item),
-    }));
+    }), mode);
   }
 
   function toggleItem(item: WorkItem) {
@@ -229,7 +245,11 @@ export default function JobBoardScreen() {
     const nextDraft = { ...draft, title: draft.title.trim(), quantity: draft.quantity || 1, updatedAt: Date.now(),
       checklist: checklistText.trim() ? [...draft.checklist, { id: makeId("check"), label: checklistText.trim(), done: false }] : draft.checklist,
       materials: materialText.trim() && draft.kind !== "material" ? [...draft.materials, { id: makeId("mat"), name: materialText.trim(), quantity: attachedQuantity, unit: attachedUnit, collected: false }] : draft.materials };
-    if (!await updateItem(nextDraft)) return;
+    setDraftSaveFailed(false);
+    if (!await updateItem(nextDraft, "draft")) {
+      setDraftSaveFailed(true);
+      return;
+    }
     setDraft(null);
     Keyboard.dismiss();
     pulse("success");
@@ -237,11 +257,20 @@ export default function JobBoardScreen() {
   }
 
   function deleteDraft() {
-    if (!draft) return;
+    if (!draft || saving) return;
     const remove = () => {
-      const removed = draft;
-      setUndoAction(() => () => { commitBoard((current) => ({ ...current, items: current.items.some((item) => item.id === removed.id)
-        ? current.items : [{ ...removed, jobId: current.jobs.some((job) => job.id === removed.jobId) ? removed.jobId : null }, ...current.items] })); });
+      const index = dataRef.current.items.findIndex((item) => item.id === draft.id);
+      if (index === -1 || isStoragePreparing()) return;
+      const removed = dataRef.current.items[index];
+      setUndoAction(() => () => {
+        commitBoard((current) => {
+          if (current.items.some((item) => item.id === removed.id)) return current;
+          const items = [...current.items];
+          const jobId = current.jobs.some((job) => job.id === removed.jobId) ? removed.jobId : null;
+          items.splice(index, 0, { ...removed, jobId });
+          return { ...current, items };
+        });
+      });
       commitBoard((current) => ({
         ...current,
         items: current.items.filter(({ id }) => id !== draft.id),
@@ -254,7 +283,7 @@ export default function JobBoardScreen() {
       if (globalThis.confirm?.(t("Delete this item?"))) remove();
       return;
     }
-    Alert.alert(t("Delete this item?"), t("This removes it from your Jobsite Lists."), [
+    Alert.alert(t("Delete this item?"), t("This removes it from your previous board."), [
       { text: t("Cancel"), style: "cancel" },
       { text: t("Delete"), style: "destructive", onPress: remove },
     ]);
@@ -343,16 +372,21 @@ export default function JobBoardScreen() {
   }
 
   async function exportList(text: string, copy: boolean) {
-    setShareError("");
-    setShareFeedback("");
+    const attempt = { scope: shareScope, message: "", error: false };
+    setShareResult(attempt);
+    function report(message: string, error: boolean) {
+      setShareResult(current => current === attempt ? { ...attempt, message, error } : current);
+    }
     try {
       if (copy || Platform.OS === "web") {
-        await Clipboard.setStringAsync(text);
-        setShareFeedback(t("List copied"));
+        const copied = await copyText(text);
+        report(copied ? t("List copied") : t("Copy failed"), !copied);
       } else {
         await Share.share({ message: text });
       }
-    } catch { setShareError(t("Couldn't share the list. Try Copy list instead.")); }
+    } catch {
+      report(copy || Platform.OS === "web" ? t("Copy failed") : t("Couldn't share the list. Try Copy list instead."), true);
+    }
   }
   function shareButtons(text: string) {
     return <View style={styles.choiceRow}>
@@ -402,8 +436,8 @@ export default function JobBoardScreen() {
       </ScreenHeader>
 
       <View style={styles.boardStatus}>
-        {shareFeedback ? <Text style={styles.sectionHint}>{shareFeedback}</Text> : null}
-        {shareError ? <Text style={styles.errorText}>{shareError}</Text> : null}
+        {shareResult?.scope === shareScope && shareResult.message
+          ? <Text style={shareResult.error ? styles.errorText : styles.sectionHint}>{shareResult.message}</Text> : null}
         {saveError ? <><Text style={styles.errorText}>{t(saveError)}</Text>
           <Pressable accessibilityRole="button" onPress={() => loaded ? void commitBoard(dataRef.current) : reloadBoard()} style={styles.completedLink}><Text style={styles.completedLinkText}>{t("Retry")}</Text></Pressable></>
           : saving ? <Text style={styles.sectionHint}>{t("Saving…")}</Text> : !loaded ? <Text style={styles.sectionHint}>{t("Loading your board…")}</Text> : null}
@@ -450,7 +484,7 @@ export default function JobBoardScreen() {
                   value={quickTitle}
                 />
                 <Pressable
-                  accessibilityLabel={t("Add to Jobsite Lists")}
+                  accessibilityLabel={t("Add to Previous Job Board")}
                   accessibilityRole="button"
                   disabled={!loaded || !quickTitle.trim()}
                   onPress={addQuickItem}
@@ -659,7 +693,7 @@ export default function JobBoardScreen() {
                     <Text style={styles.doneButtonText}>{saving ? t("Saving…") : t("Save")}</Text>
                   </Pressable>
                 </View>
-                {saveError ? <Text style={styles.errorText}>{t(saveError)} {t("Tap Save to retry.")}</Text> : null}
+                {draftSaveFailed ? <Text style={styles.errorText}>{t("Changes aren't saved yet. Keep this screen open and retry.")} {t("Tap Save to retry.")}</Text> : null}
                 {noteTooLong ? <Text accessibilityRole="alert" style={styles.errorText}>{t(FIELD_TOO_LONG)}</Text> : null}
                 {invalidCount ? <Text accessibilityRole="alert" style={styles.errorText}>{t("Use 1 to 99999 whole units.")}</Text> : null}
                 <ScrollView pointerEvents={saving ? "none" : "auto"} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
@@ -788,7 +822,7 @@ export default function JobBoardScreen() {
                       {draft.checklist.map((line) => (
                         <Pressable
                           accessibilityRole="checkbox" accessibilityLabel={line.label}
-                          accessibilityState={{ checked: line.done }}
+                          aria-checked={line.done} accessibilityState={{ checked: line.done }}
                           key={line.id}
                           onPress={() => setDraft({
                             ...draft,
@@ -818,7 +852,7 @@ export default function JobBoardScreen() {
                             <View key={line.id}>
                             <Pressable
                               accessibilityRole="checkbox" accessibilityLabel={line.name}
-                              accessibilityState={{ checked: line.collected }}
+                              aria-checked={line.collected} accessibilityState={{ checked: line.collected }}
                               key={line.id}
                               onPress={() => setDraft({
                                 ...draft,
@@ -846,7 +880,7 @@ export default function JobBoardScreen() {
                         </DetailSection>
                       ) : null}
 
-                  <Pressable onPress={deleteDraft} style={styles.deleteButton}>
+                  <Pressable disabled={saving} onPress={deleteDraft} style={styles.deleteButton}>
                     <Text style={styles.deleteButtonText}>{t("Delete item")}</Text>
                   </Pressable>
                 </ScrollView>
@@ -939,7 +973,7 @@ function WorkItemRow({
     item.checklist.length ? t("{{done}} of {{total}} steps complete", { done: item.checklist.filter((step) => step.done).length, total: item.checklist.length }) : null].filter(Boolean).join("  •  ");
   return (
     <View style={[styles.itemCard, item.priority === "high" && styles.itemCardHigh]}>
-      <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: item.status === "done" }}
+      <Pressable accessibilityRole="checkbox" aria-checked={item.status === "done"} accessibilityState={{ checked: item.status === "done" }}
         accessibilityLabel={item.status === "open" ? t("Mark complete") : t("Restore item")} onPress={onToggle} style={styles.checkButton}>
         <ListCheck checked={item.status === "done"} />
       </Pressable>
@@ -981,7 +1015,7 @@ function MaterialsView({
         <View style={styles.materialHeroCopy}>
           <Text style={styles.sectionTitle}>{t("Material run")}</Text>
           <Text style={styles.sectionHint}>{t("{{collected}} collected  •  {{total}} total", { collected: progress.collected, total: progress.total })}</Text>
-          {progress.total > 0 ? <ListProgress percent={Math.round(progress.collected / progress.total * 100)} /> : null}
+          {progress.total > 0 ? <ListProgress percent={progressPercent(progress.collected, progress.total)} /> : null}
         </View>
       </View>
       {progress.total ? (
@@ -992,7 +1026,7 @@ function MaterialsView({
               <Text style={styles.sectionTitle}>{collected ? t("Collected") : t("To get")}</Text>
           {standalone.filter((item) => (item.status === "done") === collected).map((item) => (
             <View key={item.id} style={styles.materialRow}>
-              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: item.status === "done" }}
+              <Pressable accessibilityRole="checkbox" aria-checked={item.status === "done"} accessibilityState={{ checked: item.status === "done" }}
                 accessibilityLabel={t("Collected: {{text}}", { text: item.title })} onPress={() => onToggleItem(item)} style={styles.checkButton}>
                 <ListCheck checked={item.status === "done"} />
               </Pressable>
@@ -1026,7 +1060,7 @@ function MaterialRow({ item, line, jobs, onToggle }: { item: WorkItem; line: Mat
 
   return (
     <View style={styles.materialRow}>
-      <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: line.collected }}
+      <Pressable accessibilityRole="checkbox" aria-checked={line.collected} accessibilityState={{ checked: line.collected }}
         accessibilityLabel={t("Collected: {{text}}", { text: line.name })} onPress={onToggle} style={styles.checkButton}>
         <ListCheck checked={line.collected} />
       </Pressable>

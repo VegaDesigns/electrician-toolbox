@@ -82,7 +82,7 @@ export const TRADE_TALK_ENTRIES: TradeTalkEntry[] = [
     fieldUse: "Long runs, higher current, and smaller conductors can increase voltage drop.",
   },
   {
-    id: "gfci", term: "GFCI", aliases: ["ground-fault circuit interrupter", "gfci receptacle", "ground fault-fault protection"], kind: "formal", category: "materials",
+    id: "gfci", term: "GFCI", aliases: ["ground-fault circuit interrupter", "gfci receptacle", "ground fault protection"], kind: "formal", category: "materials",
     definition: "A protective device that opens a circuit when it detects an unintended difference between outgoing and returning current.",
     fieldUse: "Common around wet locations and other areas where personnel shock protection is required.",
     safetyNote: "A GFCI does not replace safe work practices, proper grounding, or verification that equipment is de-energized.",
@@ -292,13 +292,15 @@ export const TRADE_TALK_ENTRIES: TradeTalkEntry[] = [
 const DAILY_IDS = ["battleship", "beater", "smurf-tube", "dogleg", "wiggy", "four-square", "yellow-77", "home-run"];
 
 export function normalizeDictionaryText(value: string): string {
-  return value
+  const normalized = value
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[’']/g, "")
+    .replace(/\b(?:[a-z]\.\s*)+[a-z]\b/g, initials => initials.replace(/[^a-z]/g, ""))
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
+  return /^[a-z](?: [a-z]){1,7}$/.test(normalized) ? normalized.replace(/ /g, "") : normalized;
 }
 
 function editDistance(left: string, right: string): number {
@@ -319,35 +321,41 @@ function editDistance(left: string, right: string): number {
   return previous[right.length];
 }
 
-function entryScore(entry: TradeTalkEntry, normalizedQuery: string): number {
+// Normalize both languages once, independent of the current display language.
+const SEARCH_INDEX = TRADE_TALK_ENTRIES.map(entry => {
   const spanish = TRADE_TALK_ES[entry.id];
   const names = [entry.term, entry.officialName ?? "", ...entry.aliases, spanish?.term ?? "", spanish?.officialName ?? ""]
     .map(normalizeDictionaryText)
     .filter(Boolean);
-  if (names.some((name) => name === normalizedQuery)) return 120;
-  if (names.some((name) => normalizedQuery.includes(name) && name.length >= 3)) return 105;
-  if (names.some((name) => name.startsWith(normalizedQuery))) return 95;
-  if (names.some((name) => name.includes(normalizedQuery))) return 82;
-
-  const queryWords = normalizedQuery.split(" ").filter(Boolean);
   const searchable = normalizeDictionaryText([
-    entry.term,
-    entry.officialName,
-    ...entry.aliases,
+    ...names,
     entry.definition,
     entry.fieldUse,
-    spanish?.term,
-    spanish?.officialName,
     spanish?.definition,
     spanish?.fieldUse,
   ].filter(Boolean).join(" "));
-  const matchedWords = queryWords.filter((word) => searchable.includes(word));
-  if (matchedWords.length === queryWords.length) return 65;
+  const primaryNames = [names[0], ...(spanish?.term ? [normalizeDictionaryText(spanish.term)] : [])];
+  return { entry, names, primaryNames, searchable };
+});
 
-  if (normalizedQuery.length >= 4) {
-    const nearest = Math.min(...names.map((name) => editDistance(name, normalizedQuery)));
+function entryScore({ names, primaryNames, searchable }: typeof SEARCH_INDEX[number], query: string, words: string[], allowTypos: boolean): number {
+  if (names.includes(query)) return 120;
+  // An alias inside a phrase is a word, e.g. "ENT" does not match "apprentice".
+  const phrase = " " + query + " ";
+  if (names.some(name => phrase.includes(" " + name + " "))) return 105;
+  if (primaryNames.some(name => name.startsWith(query))) return 100;
+  if (names.some(name => name.startsWith(query))) return 95;
+  if (names.some(name => name.includes(query))) return 82;
+  if (words.every(word => searchable.includes(word))) return 65;
+
+  if (allowTypos) {
+    // The length difference bounds edit distance. Never build a distance
+    // matrix for a pasted paragraph or unrelated long strings.
+    const nearest = Math.min(...names
+      .filter(name => Math.abs(name.length - query.length) <= 2)
+      .map(name => editDistance(name, query)));
     if (nearest <= 1) return 72;
-    if (nearest <= 2) return 52;
+    if (query.length >= 6 && nearest <= 2) return 52;
   }
   return 0;
 }
@@ -358,16 +366,21 @@ export function searchTradeTalk(
 ): TradeTalkEntry[] {
   const normalizedQuery = normalizeDictionaryText(query);
   const candidates = options.category
-    ? TRADE_TALK_ENTRIES.filter(({ category }) => category === options.category)
-    : TRADE_TALK_ENTRIES;
+    ? SEARCH_INDEX.filter(({ entry }) => entry.category === options.category)
+    : SEARCH_INDEX;
+  if (!normalizedQuery) {
+    if (query.trim()) return [];
+    return candidates.slice(0, options.limit ?? candidates.length).map(({ entry }) => entry);
+  }
 
-  if (!normalizedQuery) return candidates.slice(0, options.limit ?? candidates.length);
-
+  const words = normalizedQuery.split(" ");
+  // An exact acronym should not suggest a different device as a typo.
+  const allowTypos = normalizedQuery.length >= 4 && !candidates.some(item => item.names.includes(normalizedQuery));
   return candidates
-    .map((entry) => ({ entry, score: entryScore(entry, normalizedQuery) }))
+    .map(item => ({ entry: item.entry, score: entryScore(item, normalizedQuery, words, allowTypos) }))
     .filter(({ score }) => score > 0)
     .sort((left, right) => right.score - left.score || left.entry.term.localeCompare(right.entry.term))
-    .slice(0, options.limit ?? 30)
+    .slice(0, options.limit ?? candidates.length)
     .map(({ entry }) => entry);
 }
 
@@ -376,7 +389,7 @@ export function getTradeTalkEntry(id: string): TradeTalkEntry | undefined {
 }
 
 export function getDailyTradeTalkEntry(date = new Date()): TradeTalkEntry {
-  const dayNumber = Math.floor(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) / 86_400_000);
+  const dayNumber = Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000);
   const id = DAILY_IDS[Math.abs(dayNumber) % DAILY_IDS.length];
   return getTradeTalkEntry(id) ?? TRADE_TALK_ENTRIES[0];
 }

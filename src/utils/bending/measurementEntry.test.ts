@@ -1,13 +1,43 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseInches } from "./bending";
-import { enterMeasurementKey, measurementEntry, measurementText, pickMeasurementFraction, removeMeasurementFraction } from "./measurementEntry";
+import {
+  enterFractionDigit, enterMeasurementKey, fractionEntryError, measurementEntry, measurementEntryError,
+  measurementText, pickMeasurementFraction, removeMeasurementFraction,
+} from "./measurementEntry";
 import { COMMON_FRACTIONS } from "../calc/fractions";
 
 test("opening measurement entry preserves exact decimals and fractions", () => {
   for (const value of ["6.5", "6 1/2", "1/2", "0", "", "7.8125", "3 7/32"]) {
     assert.equal(measurementText(measurementEntry(value)), value);
   }
+});
+test("blank stays distinct from zero and an embedded unit cannot join two numbers", () => {
+  assert.equal(measurementText(measurementEntry("")), "");
+  assert.equal(measurementText(measurementEntry("0″")), "0");
+  assert.equal(measurementText(measurementEntry(' 6 1/2" ')), "6 1/2");
+  assert.equal(measurementText(measurementEntry("6″5")), "6″5");
+});
+test("typing one extra measurement digit shows it and blocks saving until corrected", () => {
+  const typed = [..."0.1234567890"].reduce(enterMeasurementKey, measurementEntry(""));
+  assert.equal(measurementEntryError(typed), "");
+  const overflow = enterMeasurementKey(typed, "1");
+  assert.equal(measurementText(overflow), "0.12345678901");
+  assert.ok(measurementEntryError(overflow));
+  assert.ok(measurementEntryError(enterMeasurementKey(overflow, "2")));
+  assert.equal(pickMeasurementFraction(overflow, "1/2"), null);
+  assert.deepEqual(enterMeasurementKey(overflow, "backspace"), typed);
+  assert.equal(measurementEntryError(enterMeasurementKey(overflow, "clear")), "");
+});
+test("custom fractions keep the first excess digit visible instead of applying a truncated value", () => {
+  const digits = [..."1024"].reduce(enterFractionDigit, "");
+  assert.equal(digits, "1024");
+  assert.ok(fractionEntryError("1", digits));
+  assert.ok(fractionEntryError(digits, "3"));
+  assert.equal(enterFractionDigit(digits, "8"), "1024");
+  assert.equal(pickMeasurementFraction(measurementEntry("5"), "1/1024"), null);
+  assert.equal(fractionEntryError("1", "102"), "");
+  assert.equal(pickMeasurementFraction(measurementEntry("5"), "1/102")?.text, "5 1/102");
 });
 test("first digit replaces the previous measurement including its fraction", () => {
   const first = enterMeasurementKey(measurementEntry("6 1/2"), "1");

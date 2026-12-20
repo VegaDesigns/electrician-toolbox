@@ -4,6 +4,7 @@ import { AccessibilityInfo, Modal, ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { defineStyles, Fonts, FontSize, Layout, Radius, Space, useAppTheme } from "../theme";
 import { dismissBackupNotice, getBackupState, subscribeBackup } from "../utils/backup/service";
+import { STALE_TAB } from "../utils/backup/tabGuard";
 import { FeedbackPressable as Pressable } from "./FeedbackPressable";
 
 /** Lives beside navigation so the restore acknowledgement survives any restored route. */
@@ -18,7 +19,8 @@ export function BackupNotice() {
   const notice = state.notice ? { title: state.noticeTitle, body: state.notice } : lastNotice;
   const { reduceMotion } = useAppTheme();
   const s = useStyles();
-  return <Modal visible={state.status === "ready" && !!state.notice} transparent animationType={reduceMotion ? "none" : "fade"}
+  if (state.stale) return <Text accessibilityRole="alert" style={s.stale}>{t(STALE_TAB)}</Text>;
+  return <Modal accessibilityLabel={t(notice.title)} visible={state.status === "ready" && !!state.notice} transparent animationType={reduceMotion ? "none" : "fade"}
     onRequestClose={dismissBackupNotice}
     onShow={() => { AccessibilityInfo.announceForAccessibility(`${t(notice.title)}. ${t(notice.body)}`); }}>
     <SafeAreaView edges={["top", "bottom", "left", "right"]} style={s.overlay}>
@@ -34,6 +36,7 @@ export function BackupNotice() {
   </Modal>;
 }
 const useStyles = defineStyles(({ colors }) => ({
+  stale: { color: colors.warning, backgroundColor: colors.warningSoft, fontSize: FontSize.label, padding: Space.sm, fontWeight: "600" },
   overlay: { flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: colors.overlay, padding: Space.lg },
   card: { width: "100%", maxWidth: Layout.contentWidth, maxHeight: "100%", borderRadius: Radius.large, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, overflow: "hidden" },
   content: { padding: Space.lg, gap: Space.md },

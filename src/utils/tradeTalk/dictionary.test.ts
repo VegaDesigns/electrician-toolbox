@@ -37,8 +37,40 @@ test("normalizes punctuation and spacing", () => {
 });
 
 test("daily entry is stable for a given date", () => {
-  const date = new Date("2026-09-06T12:00:00Z");
-  assert.equal(getDailyTradeTalkEntry(date).id, getDailyTradeTalkEntry(date).id);
+  const first = getDailyTradeTalkEntry(new Date(2026, 8, 6, 0, 0)).id;
+  assert.equal(getDailyTradeTalkEntry(new Date(2026, 8, 6, 23, 59)).id, first);
+  assert.notEqual(getDailyTradeTalkEntry(new Date(2026, 8, 7, 0, 0)).id, first);
+});
+
+test("all exact name, alias and bilingual lookups rank the canonical ID first", () => {
+  assert.equal(new Set(TRADE_TALK_ENTRIES.map(entry => entry.id)).size, TRADE_TALK_ENTRIES.length);
+  for (const entry of TRADE_TALK_ENTRIES) {
+    const spanish = TRADE_TALK_ES[entry.id];
+    for (const name of [entry.term, ...entry.aliases, entry.officialName, spanish.term, spanish.officialName]) {
+      if (!name) continue;
+      assert.equal(searchTradeTalk(name.toUpperCase())[0]?.id, entry.id, name);
+      assert.equal(searchTradeTalk(normalizeDictionaryText(name))[0]?.id, entry.id, name);
+    }
+  }
+});
+
+test("dotted or spaced initials work without promoting unrelated acronyms", () => {
+  for (const spelling of ["E.M.T.", "E M T", "E. M. T."]) assert.equal(searchTradeTalk(spelling)[0].id, "emt");
+  assert.deepEqual(searchTradeTalk("G.F.C.I.").map(item => item.id), ["gfci"]);
+  assert.equal(searchTradeTalk("ground fault protection")[0].id, "gfci");
+  assert.equal(searchTradeTalk("volt")[0].id, "voltage");
+  assert.equal(searchTradeTalk("4-11/16")[0].id, "eleven-b");
+  for (const word of ["parent", "apprentice", "current"]) {
+    assert.ok(!searchTradeTalk(word).some(entry => entry.id === "smurf-tube"));
+  }
+});
+
+test("punctuation-only input, long pastes and full-length result counts", () => {
+  for (const query of ["!!!", "⚡", "☐", "z".repeat(15000)]) assert.deepEqual(searchTradeTalk(query), []);
+  assert.equal(searchTradeTalk("  ").length, TRADE_TALK_ENTRIES.length);
+  assert.equal(searchTradeTalk("a").length, searchTradeTalk("a", { limit: TRADE_TALK_ENTRIES.length }).length);
+  assert.equal(searchTradeTalk("a", { limit: 4 }).length, 4);
+  assert.equal(searchTradeTalk("a", { limit: 0 }).length, 0);
 });
 
 test("every dictionary entry has Spanish explanations without changing canonical content", () => {

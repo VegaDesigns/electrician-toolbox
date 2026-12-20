@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createPersistentStore } from "./persistentStore";
+import { createPersistentStore, StorageConflictError } from "./persistentStore";
 import { resetStorageParticipants, withSettledStorage } from "./maintenance";
 
 test("failed reads protect existing data and retry actually reloads it", async () => {
@@ -39,6 +39,26 @@ test("duplicate mount loads share one read and do not reset edits", async () => 
   assert.equal(reads, 1);
   assert.equal(store.getSnapshot().value, 9);
 });
+
+test("a late read cannot replace a restored session or its saved baseline", async () => {
+  let finish!: (value: number) => void, reads = 0;
+  const baselines: number[] = [];
+  const store = createPersistentStore(async () => {
+    if (++reads === 1) return new Promise<number>(resolve => { finish = resolve; });
+    return 42;
+  }, async (_, prior) => { baselines.push(prior); }, 0);
+  const oldRead = store.load();
+  await Promise.resolve();
+  resetStorageParticipants();
+  await Promise.all([store.load(), store.load()]);
+  assert.equal(reads, 2);
+  finish(1);
+  await oldRead;
+  assert.equal(store.getSnapshot().value, 42);
+  assert.equal(await store.setValue(43), true);
+  assert.deepEqual(baselines, [42]);
+});
+
 test("backup waits for pending saves, blocks new edits and clears stale in-memory state", async () => {
   let saved = 1;
   let finish!: () => void;
@@ -84,4 +104,72 @@ test("a failed clean read blocks export but allows a confirmed replacement and r
   await store.load();
   assert.equal(store.getSnapshot().value, 42);
   assert.equal(store.getSnapshot().error, null);
+});
+
+test("preflight rejects invalid edits before publishing and retries an accepted repair", async () => {
+  let fail = true;
+  const saved: number[] = [];
+  const store = createPersistentStore(async () => 12, async value => {
+    if (fail) throw Error("write");
+    saved.push(value);
+  }, 0, (value, current) => {
+    if (value > 10 && value >= current) throw Error("over limit");
+  });
+  await store.load();
+  const initial = store.getSnapshot();
+  assert.throws(() => store.setValue(n => n + 1), /over limit/);
+  assert.equal(store.getSnapshot(), initial);
+  assert.equal(await store.setValue(11), false);
+  fail = false;
+  assert.equal(await store.retry(), true);
+  assert.deepEqual(saved, [11]);
+});
+
+test("queued edits compare against successful saves, skipping a failed write", async () => {
+  const attempts: [number, number][] = [];
+  const store = createPersistentStore(async () => 1, async (next, prior) => {
+    attempts.push([prior, next]);
+    if (next === 3) throw Error("write");
+  }, 0);
+  await store.load();
+  assert.deepEqual(await Promise.all([store.setValue(2), store.setValue(3), store.setValue(4)]), [true, false, true]);
+  assert.deepEqual(attempts, [[1, 2], [2, 3], [2, 4]]);
+  assert.equal(store.getSnapshot().dirty, false);
+});
+
+test("a stale tab cannot overwrite a saved job, even on queued edits or retry", async () => {
+  let disk = "", failRead = false, writes = 0;
+  const editor = () => createPersistentStore(async () => {
+    if (failRead) throw Error("read failed");
+    return disk;
+  }, async (next, prior) => {
+    if (prior !== disk) throw new StorageConflictError();
+    disk = next;
+    writes++;
+  }, "");
+  const a = editor(), b = editor();
+  await Promise.all([a.load(), b.load()]);
+  assert.equal(await a.setValue("Floor 4"), true);
+  assert.deepEqual(await Promise.all([b.setValue("New"), b.setValue("Pending")]), [false, false]);
+  assert.equal(b.getSnapshot().conflict, true);
+  assert.equal(b.getSnapshot().dirty, true);
+  assert.equal(b.getSnapshot().saving, false);
+  assert.equal(await b.retry(), false);
+  assert.equal(await b.setValue("stale"), false);
+  await assert.rejects(withSettledStorage(async () => disk), /Save or reload/);
+  failRead = true;
+  assert.equal(await b.reloadLatest(), false);
+  assert.equal(b.getSnapshot().value, "Pending");
+  assert.equal(b.getSnapshot().conflict, true);
+  assert.equal(writes, 1);
+  assert.equal(disk, "Floor 4");
+  failRead = false;
+  assert.equal(await b.reloadLatest(), true);
+  assert.equal(b.getSnapshot().value, "Floor 4");
+  assert.equal(b.getSnapshot().error, null);
+  assert.equal(b.getSnapshot().dirty, false);
+  assert.equal(b.getSnapshot().conflict, false);
+  assert.equal(await b.setValue(value => value + " updated"), true);
+  assert.equal(disk, "Floor 4 updated");
+  assert.equal(await withSettledStorage(async () => disk), disk);
 });

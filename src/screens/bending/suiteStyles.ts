@@ -5,6 +5,9 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
   fitWarning: { marginVertical: Space.sm, borderWidth: 1, borderColor: Colors.primaryMuted, borderRadius: Radius.card, padding: 14, gap: 10, backgroundColor: Colors.primarySoft },
   fitBody: { color: Colors.text, fontSize: FontSize.label, lineHeight: 20 },
   fitReminder: { backgroundColor: Colors.surface, borderColor: Colors.border },
+  clearance: { minHeight: Layout.touchTarget, paddingHorizontal: Space.xs, backgroundColor: Colors.primarySoft, borderRadius: Radius.control, marginTop: 4 },
+  method: { marginTop: Space.xs, fontWeight: "500" },
+  recovery: { gap: Space.md, paddingTop: Space.sm },
   title: { fontFamily: Fonts.heading, color: Colors.text, letterSpacing: -0.9, fontSize: FontSize.title, fontWeight: "700" },
   eyebrow: {
     color: Colors.primary,
@@ -29,15 +32,15 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
   field: {
     flexDirection: "row", alignItems: "center", gap: Space.xs,
     borderBottomWidth: 1, borderBottomColor: Colors.border,
-    minHeight: 56, paddingHorizontal: 1, paddingVertical: 7,
+    minHeight: Layout.touchTarget, paddingHorizontal: 1, paddingVertical: 6,
   },
   fieldLabel: { flex: 1, color: Colors.text, fontSize: FontSize.body, letterSpacing: -0.25, fontWeight: "400" },
   fieldValue: { color: Colors.text, fontSize: FontSize.section, fontWeight: "600", letterSpacing: -0.6, maxWidth: "55%", textAlign: "right", fontVariant: ["tabular-nums"] },
-  angle: { gap: Space.xs, paddingTop: Space.sm },
+  angle: { gap: Space.xs, paddingTop: Space.xs },
   angles: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   angleOption: { flexGrow: 1, minWidth: Layout.touchTarget, minHeight: Layout.touchTarget, borderRadius: Radius.control, alignItems: "center", justifyContent: "center", backgroundColor: Colors.surface, borderColor: Colors.border, borderWidth: 1 },
   angleValue: { color: Colors.text, fontWeight: "600", fontSize: FontSize.body, letterSpacing: -0.35, paddingHorizontal: 3 },
-  bridgeHint: { paddingTop: Space.xs },
+  bridgeHint: { paddingTop: Space.xxs },
   card: {
     backgroundColor: Colors.surface,
     borderColor: Colors.transparent,

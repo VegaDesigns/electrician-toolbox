@@ -1,10 +1,10 @@
 import { useI18n } from "../../i18n";
 import { useBetaAccess } from "../../beta";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { KeyboardAvoidingView, Linking, Platform, ScrollView, Share, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
-import * as Clipboard from "expo-clipboard";
+import { copyText } from "../../utils/copyText";
 import { BackButton } from "../../components/BackButton";
 import { FeedbackPressable as Pressable } from "../../components/FeedbackPressable";
 import { FormField } from "../../components/FormField";
@@ -28,6 +28,8 @@ export default function HelpScreen() {
   const [reviewing, setReviewing] = useState(false);
   const [handled, setHandled] = useState(false);
   const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
+  const revision = useRef(0);
   const [status, setStatus] = useState<{ text: string; error: boolean } | null>(null);
   const info = getAppReportInfo();
   const links = getReleaseLinks();
@@ -35,6 +37,7 @@ export default function HelpScreen() {
   const guard = useLeaveGuard(Boolean(draft.details.trim() || draft.expected.trim()) && !handled);
 
   function edit(next: Partial<ReportDraft>) {
+    revision.current++;
     setDraft(current => ({ ...current, ...next }));
     setHandled(false);
     setReviewing(false);
@@ -46,35 +49,43 @@ export default function HelpScreen() {
     catch { setStatus({ text: "Could not open that link. Check your connection or try again later.", error: true }); }
   }
   async function sendReport(copy: boolean) {
-    if (busy || !draft.details.trim()) return;
+    if (sending.current || !draft.details.trim()) return;
+    const submitted = revision.current;
+    sending.current = true;
     setBusy(true);
     setStatus(null);
     try {
       if (copy) {
-        await Clipboard.setStringAsync(report);
+        if (!await copyText(report)) throw new Error("Clipboard unavailable");
+        if (revision.current !== submitted) return;
         setHandled(true);
         setStatus({ text: "Report copied. Paste it into a message to your tester contact.", error: false });
       } else {
         const result = await Share.share({ title: `${info.appName} ${t("feedback")}`, message: report });
-        if (result.action !== Share.dismissedAction) {
+        // Web Share resolves without the native action object on success.
+        if (revision.current === submitted && result?.action !== Share.dismissedAction) {
           setHandled(true);
           setStatus({ text: "Share sheet opened. Delivery is handled by the app you chose.", error: false });
         }
       }
-    } catch {
+    } catch (error) {
+      if (revision.current !== submitted || (!copy && error instanceof Error && error.name === "AbortError")) return;
       setStatus({ text: copy ? "Could not copy. Your report is still here; try again." : "Could not open sharing. Try Copy report instead.", error: true });
-    } finally { setBusy(false); }
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
   }
 
   function sectionButton(id: Section, title: string, subtitle: string) {
-    return <Pressable accessibilityRole="button" accessibilityState={{ expanded: section === id }} onPress={() => toggle(id)} style={s.sectionButton}>
+    return <Pressable accessibilityRole="button" accessibilityState={{ expanded: section === id }} aria-expanded={section === id} onPress={() => toggle(id)} style={s.sectionButton}>
       <View style={s.grow}><Text style={s.sectionTitle}>{t(title)}</Text><Text style={s.muted}>{t(subtitle)}</Text></View>
       <Text style={s.chevron}>{section === id ? "−" : "+"}</Text>
     </Pressable>;
   }
 
   return <SafeAreaView style={s.safe}>
-    <ScreenHeader><BackButton onPress={() => guard.requestLeave(returnHome)} /><ScreenTitle>{t("Help & app information")}</ScreenTitle></ScreenHeader>
+    <ScreenHeader><BackButton onPress={returnHome} /><ScreenTitle>{t("Help & app information")}</ScreenTitle></ScreenHeader>
     <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={s.content}>
 

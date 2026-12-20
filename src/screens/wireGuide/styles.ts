@@ -3,6 +3,18 @@ import { defineStyles, Layout, Space, Radius, FontSize, Fonts, ReferenceColors }
 
 export const useStyles = defineStyles(({ colors: c }) => ({
   safe: { backgroundColor: c.bg, flex: 1 },
+  saveIndicator: { width: Layout.touchTarget, alignItems: "center" },
+  notice: {
+    alignSelf: "center", maxWidth: Layout.contentWidth, width: "100%",
+    borderRadius: Radius.control, marginTop: Space.sm, padding: Space.sm, gap: Space.xs, backgroundColor: c.warningSoft,
+  },
+  noticeTitle: { color: c.warning, fontSize: FontSize.body, fontWeight: "700" },
+  noticeText: { color: c.warning, fontSize: FontSize.label, lineHeight: 20 },
+  recoveryButton: {
+    minHeight: Layout.touchTarget, justifyContent: "center", alignSelf: "center", width: "100%",
+    maxWidth: Layout.contentWidth, borderRadius: Radius.control, backgroundColor: c.surface, padding: Space.sm,
+  },
+  recoveryLabel: { color: c.primary, fontWeight: "600", fontSize: FontSize.body, textAlign: "center" },
   container: {
     alignSelf: "center", maxWidth: Layout.contentWidth, width: "100%",
     paddingHorizontal: Space.md, paddingBottom: Space.xl,
@@ -110,6 +122,8 @@ export const useStyles = defineStyles(({ colors: c }) => ({
   doneButton: { justifyContent: "center", minHeight: Layout.touchTarget, minWidth: Layout.touchTarget, paddingHorizontal: Space.xxs },
   doneButtonText: { color: c.primary, fontSize: FontSize.body, fontWeight: "600", textAlign: "center" },
   sizeGrid: { flexDirection: "row", flexWrap: "wrap", gap: Space.xs, paddingBottom: Space.sm },
+  sizeSwitchHint: { width: "100%", color: c.text, fontSize: FontSize.body, lineHeight: 22, marginBottom: Space.xs },
+  wideGauge: { minWidth: 122 },
   sheetSizeOption: {
     alignItems: "center", justifyContent: "center", backgroundColor: c.surface, borderColor: c.border, borderRadius: Radius.control,
     borderWidth: 1, flexBasis: "22%", flexGrow: 1, minWidth: 80, minHeight: 54, paddingHorizontal: Space.xxs, paddingVertical: Space.xs,

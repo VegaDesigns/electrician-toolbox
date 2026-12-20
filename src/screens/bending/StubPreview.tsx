@@ -19,8 +19,7 @@ import { PreviewControls, GuideNavigation } from "./PreviewControls";
 import { useGuideMotion } from "./useGuideMotion";
 import { usePreviewStyles as useStyles } from "./previewStyles";
 import {
-  inches,
-  isRounded,
+  tapeText,
   Precision,
   Result,
 } from "../../utils/bending/bending";
@@ -54,6 +53,8 @@ function Label({
 }) {
   const { t } = useMeasurementI18n();
   const { theme: { colors: Colors } } = useAppTheme();
+  const text = t(children);
+  const room = Math.min(x, 400 - x) * 2 - 12;
 
   return (
     <SvgText
@@ -61,11 +62,11 @@ function Label({
       y={y}
       fill={muted ? Colors.textMuted : Colors.primary}
       fontFamily="Arial"
-      fontSize={13}
+      fontSize={Math.min(13, room / (text.length * 0.56))}
       fontWeight="600"
       textAnchor="middle"
     >
-      {t(children)}
+      {text}
     </SvgText>
   );
 }
@@ -103,7 +104,7 @@ function Dimension({
 export function StubPreview({
   result: r,
   precision,
-  finished,
+  finished: finishedView,
   onFinishedChange,
   copied,
   onCopy,
@@ -125,8 +126,10 @@ export function StubPreview({
 
   const [step, setStep] = useState<Step>("mark"),
     [guided, setGuided] = useState(false);
+  // A parent tab reset (e.g. a purchase offer) must not move a guide back to marking.
+  const finished = guided ? step === "bend" || step === "check" : finishedView;
   const [amount] = useGuideMotion([Number(finished)]);
-  const f = (n: number) => inches(n, precision),
+  const markText = tapeText(r.value, r.tape.value, precision),
     markX = STUB_MARK.x,
     active = guided ? step : finished ? "bend" : "mark",
     end = point(300, amount),
@@ -139,21 +142,21 @@ export function StubPreview({
       : "Arrow on the highlighted mark; hook toward the short end."
     : step === "bend"
       ? "Arrow on the mark, hook toward the short end. Bend to a resting 90° after springback."
-      : finished
-      ? `Check ${f(r.height)} to the outside back of the pipe after springback.`
-      : step === "measure"
-        ? `From the cut end, measure ${f(r.height)}. This is your target—not the bend mark.`
-        : step === "deduct"
-          ? `Come back ${f(r.deduction)} toward the same end. You land at ${f(r.value)}.`
-          : `Put the arrow on the ${f(r.value)} mark. Face the hook toward the short end.`;
+      : step === "check"
+        ? `Check ${r.heightText} to the outside back of the pipe after springback.`
+        : step === "measure"
+          ? `From the cut end, measure ${r.heightText}. This is your target—not the bend mark.`
+          : step === "deduct"
+            ? `Come back ${r.deductionText} toward the same end. You land at ${markText}.`
+            : `Put the arrow on the ${markText} mark. Face the hook toward the short end.`;
   function selectStep(index: number) {
-    const next = steps[index]; setStep(next); onFinishedChange(next === "bend" || next === "check");
+    setStep(steps[index]);
   }
   return (
     <View>
       <BendSummary title={t("Bend mark from tip")}
-        value={`${isRounded(r.value, precision) ? "≈ " : ""}${f(r.value)}`}
-        detail={t(`${f(r.height)} target − ${f(r.deduction)} deduction`)}
+        value={markText}
+        detail={t(`${r.heightText} target − ${r.deductionText} deduction`)}
         copied={copied} onCopy={onCopy} />
       <PreviewControls onGuideOpen={onGuideOpen} guided={guided} finished={finished} steps={steps.map(s => names[s])}
         step={steps.indexOf(active)} onView={value => { setStep("mark"); onFinishedChange(value); }}
@@ -283,7 +286,7 @@ export function StubPreview({
               <Label x={200} y={42}>
                 {t(step === "measure"
                   ? "MEASURE FROM THE TIP"
-                  : `Bend mark · ${f(r.value)} from tip`)}
+                  : `Bend mark · ${markText} from tip`)}
               </Label>
               <Line
                 x1={50}
@@ -305,7 +308,7 @@ export function StubPreview({
                 x1={50}
                 x2={290}
                 y={110}
-                label={t(`Target ${f(r.height)}`)}
+                label={t(`Target ${r.heightText}`)}
                 muted={step !== "measure"}
               />
               <Label x={50} y={203} muted>{t("TIP")}</Label>
@@ -327,7 +330,7 @@ export function StubPreview({
                   <Label
                     x={230}
                     y={252}
-                  >{t(`Deduct ${f(r.deduction)} toward tip`)}</Label>
+                  >{t(`Deduct ${r.deductionText} toward tip`)}</Label>
                 </G>
               ) : (
                 <Label x={200} y={252} muted>{t("Target only · deduct before marking")}</Label>
@@ -342,8 +345,8 @@ export function StubPreview({
                 stroke={Colors.primary}
                 fill="none"
               />
-              <Label x={101} y={(tip.y + end.y + 10) / 2 + 4}>
-                {f(r.height)}
+              <Label x={66} y={(tip.y + end.y + 10) / 2 + 4}>
+                {r.heightText}
               </Label>
               <Path
                 d="M194 137 A34 34 0 0 1 228 171"

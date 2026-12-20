@@ -1,5 +1,12 @@
 export type Phase = "A" | "B" | "C" | "L1" | "L2";
 
+// This bounds WirIQ's four-digit input, not the number of positions in a real panel.
+export const MAX_CIRCUIT = 9999;
+
+export function isPanelCircuit(circuit: number): boolean {
+  return Number.isInteger(circuit) && circuit >= 1 && circuit <= MAX_CIRCUIT;
+}
+
 export type ConductorColor = {
   hex: string;
   name: string;
@@ -108,8 +115,8 @@ export function getPhaseForCircuit(
   circuit: number,
   scheme: PanelColorScheme = BUILT_IN_PANEL_SCHEMES[0],
 ): Phase {
-  if (!Number.isInteger(circuit) || circuit < 1) {
-    throw new RangeError("Circuit must be a positive whole number.");
+  if (!isPanelCircuit(circuit)) {
+    throw new RangeError(`Circuit must be a whole number from 1 to ${MAX_CIRCUIT}.`);
   }
   if (scheme.phaseOrder.length < 1) {
     throw new RangeError("Panel scheme must contain at least one phase or leg.");
@@ -145,8 +152,13 @@ export function getNearbyCircuits(
   scheme: PanelColorScheme,
   radius = 2,
 ): NearbyCircuit[] {
-  const start = Math.max(1, circuit - radius);
-  const end = start + radius * 2;
+  if (!isPanelCircuit(circuit) || !Number.isSafeInteger(radius) || radius < 0) {
+    throw new RangeError("Invalid circuit or nearby radius.");
+  }
+  // Shift the window at either end without offering a number the keypad cannot enter.
+  const span = Math.min(MAX_CIRCUIT - 1, radius * 2);
+  const start = Math.max(1, Math.min(circuit - radius, MAX_CIRCUIT - span));
+  const end = start + span;
   const nearby: NearbyCircuit[] = [];
 
   for (let current = start; current <= end; current += 1) {

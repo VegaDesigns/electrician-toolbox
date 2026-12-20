@@ -45,6 +45,7 @@ export type AmpacityResult = {
   row: AmpacityRow;
   smallWireLimit: number | null;
   terminationLimit: number;
+  checkTerminationTable: boolean;
 };
 
 export const DEFAULT_AMPACITY_CONDITIONS: AmpacityConditions = {
@@ -136,7 +137,9 @@ export const CONDUCTOR_COUNT_OPTIONS: { factor: number; id: ConductorCountBand; 
 ];
 
 export function getAmpacityRows(material: ConductorMaterial): AmpacityRow[] {
-  return material === "copper" ? COPPER_AMPACITY : ALUMINUM_AMPACITY;
+  if (material === "copper") return COPPER_AMPACITY;
+  if (material === "aluminum") return ALUMINUM_AMPACITY;
+  throw new Error("Unsupported conductor material.");
 }
 
 export function formatWireSize(size: WireSize): string {
@@ -144,7 +147,8 @@ export function formatWireSize(size: WireSize): string {
 }
 
 export function resolveLugRating(size: WireSize, rating: LugRating): "60" | "75" | "90" {
-  if (rating !== "unknown") return rating;
+  if (rating === "60" || rating === "75" || rating === "90") return rating;
+  if (rating !== "unknown") throw new Error("Unsupported connection rating.");
   return ["1/0", "2/0", "3/0", "4/0", "250", "300", "350", "400", "500", "600", "700", "750", "800", "900", "1000"].includes(size)
     ? "75"
     : "60";
@@ -171,20 +175,23 @@ export function calculateAmpacity(
   const row = getAmpacityRows(material).find((candidate) => candidate.size === size);
   if (!row) throw new Error(`${formatWireSize(size)} is not available for ${material}.`);
 
-  const ambientFactor = AMBIENT_OPTIONS.find(({ id }) => id === conditions.ambientBand)?.factor90 ?? 1;
-  const conductorFactor = CONDUCTOR_COUNT_OPTIONS.find(({ id }) => id === conditions.conductorCountBand)?.factor ?? 1;
+  const ambientFactor = AMBIENT_OPTIONS.find(({ id }) => id === conditions.ambientBand)?.factor90;
+  const conductorFactor = CONDUCTOR_COUNT_OPTIONS.find(({ id }) => id === conditions.conductorCountBand)?.factor;
+  if (ambientFactor === undefined || conductorFactor === undefined) {
+    throw new Error("Unsupported temperature or conductor count.");
+  }
   const effectiveLugRating = resolveLugRating(size, conditions.lugRating);
   const terminationLimit = effectiveLugRating === "60" ? row.c60 : effectiveLugRating === "75" ? row.c75 : row.c90;
   const smallWireLimit = getSmallWireLimit(material, size);
-  const adjustedAmpacity = row.c90 * ambientFactor * conductorFactor;
+  // Both factors are integer percentages. Keep their product exact through the
+  // two adjustments so a value just below a whole amp stays below it on screen.
+  const adjustedAmpacity = row.c90 * Math.round(ambientFactor * 100) * Math.round(conductorFactor * 100) / 10000;
   const finalRaw = Math.min(adjustedAmpacity, terminationLimit, smallWireLimit ?? Number.POSITIVE_INFINITY);
   const limitingReasons: LimitingReason[] = [];
-  const near = (value: number) => Math.abs(value - finalRaw) < 0.0001;
-
-  if (smallWireLimit !== null && near(smallWireLimit)) limitingReasons.push("small-wire");
-  if (near(terminationLimit) && !limitingReasons.includes("small-wire")) limitingReasons.push("termination");
-  if (ambientFactor < 1 && near(adjustedAmpacity)) limitingReasons.push("ambient");
-  if (conductorFactor < 1 && near(adjustedAmpacity)) limitingReasons.push("grouping");
+  if (smallWireLimit === finalRaw) limitingReasons.push("small-wire");
+  if (terminationLimit === finalRaw && smallWireLimit !== finalRaw) limitingReasons.push("termination");
+  if (ambientFactor < 1 && adjustedAmpacity === finalRaw) limitingReasons.push("ambient");
+  if (conductorFactor < 1 && adjustedAmpacity === finalRaw) limitingReasons.push("grouping");
 
   return {
     adjustedAmpacity,
@@ -192,10 +199,13 @@ export function calculateAmpacity(
     baseAmpacity: row.c90,
     conductorFactor,
     effectiveLugRating,
-    finalAmpacity: Math.floor(finalRaw + 1e-9),
+    finalAmpacity: Math.floor(finalRaw),
     limitingReasons,
     row,
     smallWireLimit,
     terminationLimit,
+    // Existing 60°C values for these two rows are below the comparison table.
+    // Preserve the lower estimates until source edition and review are confirmed.
+    checkTerminationTable: material === "aluminum" && effectiveLugRating === "60" && (size === "300" || size === "700"),
   };
 }

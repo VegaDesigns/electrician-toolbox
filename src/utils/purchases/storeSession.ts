@@ -28,6 +28,7 @@ export function createStoreSession(port: StorePort, checkoutEnabled: boolean) {
   let revision = 0;
   let sandboxSession = false;
   let refreshQueued = false;
+  let conflictingAt: number | null = null;
 
   function publish(next: Partial<Snapshot>) {
     snapshot = { ...snapshot, ...next };
@@ -40,10 +41,21 @@ export function createStoreSession(port: StorePort, checkoutEnabled: boolean) {
     }
     const { record } = result;
     // An older cached reply must never overwrite a newer revocation.
-    if (snapshot.lastConfirmed && Date.parse(record.asOf) < Date.parse(snapshot.lastConfirmed.asOf)) {
+    const at = Date.parse(record.asOf);
+    const previous = snapshot.lastConfirmed;
+    if (previous && at < Date.parse(previous.asOf)) {
       publish({ checking: false });
       return "unconfirmed";
     }
+    // Opposite ownership at the same instant has no trustworthy ordering.
+    // Require a newer read both for Pro access and for another checkout.
+    if (at === conflictingAt || (previous && at === Date.parse(previous.asOf) && previous.ownership !== record.ownership)) {
+      conflictingAt = at;
+      sandboxSession = false;
+      publish({ ready: true, checking: false, phase: "unconfirmed", isPro: false });
+      return "unconfirmed";
+    }
+    conflictingAt = null;
     // An App Store sandbox record alone cannot establish a production subscription.
     // Only a verified, user-initiated native transaction can begin a sandbox session.
     if (record.environment !== "apple-test" || record.ownership !== "pro") sandboxSession = false;
@@ -65,13 +77,25 @@ export function createStoreSession(port: StorePort, checkoutEnabled: boolean) {
       });
       const result = await Promise.race([port.read(), timeout]);
       if (request === revision) accept(result);
+      else if (result.status === "confirmed" && result.record.ownership === "free") {
+        // A superseded read can still carry a newer loss of access.
+        receive(result);
+      }
     } catch {
       if (request === revision) accept({ status: "unconfirmed" });
     } finally { clearTimeout(timer); }
   }
   function receive(result: SubscriptionReadResult) {
-    // Listener and foreground events must not cancel an in-flight StoreKit dialog.
-    if (snapshot.operation) { refreshQueued = true; return; }
+    // A delayed listener must not invalidate an in-flight newer refresh.
+    if (result.status === "confirmed" && snapshot.lastConfirmed &&
+        Date.parse(result.record.asOf) < Date.parse(snapshot.lastConfirmed.asOf)) return;
+    if (snapshot.operation) {
+      // Keep the operation serialized, but never drop a verified revocation
+      // in favor of a potentially older cached read after the dialog closes.
+      refreshQueued = true;
+      if (result.status === "confirmed" && result.record.ownership === "free") accept(result);
+      return;
+    }
     revision++;
     accept(result);
   }

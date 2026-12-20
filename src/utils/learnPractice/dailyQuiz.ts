@@ -40,15 +40,19 @@ export function latestQuizForLesson(state: DailyQuizState, lessonId: string): Qu
 export function matchingUnfinishedQuiz(state: DailyQuizState, request: BeginQuizRequest): QuizAttempt | undefined {
   return [...state.attempts].reverse().find(attempt => !attempt.completed && attempt.lessonId === request.lessonId
     && attempt.questionIds.length === request.questionIds.length
-    && attempt.questionIds.every((id, index) => id === request.questionIds[index]));
+    && attempt.questionIds.every((id, index) => id === request.questionIds[index]
+      && attempt.optionCounts[index] === (request.optionCounts?.[index] ?? 3)));
 }
 export function canStartDailyQuiz(state: DailyQuizState, dayKey: string, isPro: boolean): boolean {
   return isPro || !freeQuizForDay(state, dayKey);
 }
 export function makeQuizAttempt(state: DailyQuizState, request: BeginQuizRequest, now: Date): QuizAttempt {
   const optionCounts = request.optionCounts ?? request.questionIds.map(() => 3);
+  const existing = new Set(state.attempts.map(attempt => attempt.id));
+  let sequence = state.attempts.length;
+  while (existing.has(`quiz-${now.getTime()}-${sequence}`)) sequence++;
   const attempt: QuizAttempt = {
-    id: `quiz-${now.getTime()}-${state.attempts.length}`,
+    id: `quiz-${now.getTime()}-${sequence}`,
     lessonId: request.lessonId,
     questionIds: [...request.questionIds],
     optionCounts: [...optionCounts],

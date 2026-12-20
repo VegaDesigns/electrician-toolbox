@@ -23,6 +23,14 @@ type KeySpec = {
   span?: number;
 };
 
+// Bending uses the same three columns without Workpad's arithmetic operators.
+export const NUMBER_ROWS = [
+  [{ key: "7" }, { key: "8" }, { key: "9" }],
+  [{ key: "4" }, { key: "5" }, { key: "6" }],
+  [{ key: "1" }, { key: "2" }, { key: "3" }],
+  [{ key: "0" }, { key: "." }, { key: "FRAC", label: "½" }],
+] as const;
+
 const ROWS: KeySpec[][] = [
   [
     { key: "C" },
@@ -30,10 +38,10 @@ const ROWS: KeySpec[][] = [
     { key: "FT", label: "ft" },
     { key: "IN", label: "in" },
   ],
-  [{ key: "7" }, { key: "8" }, { key: "9" }, { key: "÷" }],
-  [{ key: "4" }, { key: "5" }, { key: "6" }, { key: "×" }],
-  [{ key: "1" }, { key: "2" }, { key: "3" }, { key: "-", label: "−" }],
-  [{ key: "0" }, { key: "." }, { key: "FRAC", label: "½" }, { key: "+" }],
+  [...NUMBER_ROWS[0], { key: "÷" }],
+  [...NUMBER_ROWS[1], { key: "×" }],
+  [...NUMBER_ROWS[2], { key: "-", label: "−" }],
+  [...NUMBER_ROWS[3], { key: "+" }],
   [{ key: "=", span: 4 }],
 ];
 
@@ -137,7 +145,7 @@ export default function CalcKeypad({
           </Pressable>
 
           {ROWS[0].slice(1).map((item) => (
-            <KeyButton
+            <CalcKeyButton
               key={`fraction-utility-${item.key}`}
               item={item}
               compact={compact}
@@ -252,7 +260,7 @@ export default function CalcKeypad({
       {ROWS.map((row, rowIndex) => (
         <View key={rowIndex} style={[styles.row, compact && styles.rowCompact]}>
           {row.map((item) => (
-            <KeyButton
+            <CalcKeyButton
               key={`${item.key}-${rowIndex}`}
               item={item}
               compact={compact}
@@ -304,14 +312,18 @@ function FractionButton({
   );
 }
 
-function KeyButton({
+export function CalcKeyButton({
   item,
   compact,
   onPress,
+  accessibilityLabel,
+  disabled = false,
 }: {
   item: KeySpec;
   compact: boolean;
   onPress: () => void;
+  accessibilityLabel?: string;
+  disabled?: boolean;
 }) {
   const { t } = useMeasurementI18n();
   const styles = useStyles();
@@ -322,8 +334,10 @@ function KeyButton({
 
   return (
     <Pressable
-      accessibilityLabel={t(getAccessibilityLabel(item.key))}
+      accessibilityLabel={t(accessibilityLabel ?? getAccessibilityLabel(item.key))}
       accessibilityRole="button"
+      disabled={disabled}
+      accessibilityState={{ disabled }}
       onPress={onPress}
       style={({ pressed }) => [
         styles.keyBase,
@@ -332,19 +346,20 @@ function KeyButton({
         variant === "operator" && styles.keyOperator,
         variant === "primary" && styles.keyPrimary,
         variant === "utility" && styles.keyUtility,
+        disabled && styles.disabled,
         pressed && styles.pressed,
       ]}
       hitSlop={4}
     >
       {item.key === "⌫" ? (
-        <Svg width={25} height={25} viewBox="0 0 24 24" accessible={false}>
+        <Svg width={25} height={25} viewBox="0 0 24 24" aria-hidden>
           <Path d="M20 4.8H9a2 2 0 0 0-1.6.8L2.2 12l5.2 6.4a2 2 0 0 0 1.6.8h11a1.8 1.8 0 0 0 1.8-1.8V6.6A1.8 1.8 0 0 0 20 4.8Z M11 9l6 6m0-6-6 6"
             stroke={colors.text} strokeWidth={1.65} strokeLinejoin="round" strokeLinecap="round" fill="none" />
         </Svg>
       ) : item.key === "FRAC" ? (
         <View style={styles.fractionMenu}>
           <Text style={styles.keyText}>{label}</Text>
-          <Svg width={12} height={8} viewBox="0 0 12 8" accessible={false}>
+          <Svg width={12} height={8} viewBox="0 0 12 8" aria-hidden>
             <Path d="M1 1h10L6 7Z" fill={colors.text} />
           </Svg>
         </View>
@@ -411,6 +426,7 @@ const useStyles = defineStyles(({ colors: Colors }) => ({
   keyOperator: { backgroundColor: Colors.keyOperator },
   keyPrimary: { backgroundColor: Colors.action },
   keyUtility: { backgroundColor: Colors.keyUtility },
+  disabled: { opacity: 0.35 },
 
   fractionUtilityRow: {
     flexBasis: 60,

@@ -1,4 +1,5 @@
 import { useI18n } from "../../i18n";
+import { usePathname } from "expo-router";
 import { panelColorLabel, panelSchemeLabel } from "../../i18n/electricalPresentation";
 import { ScreenHeader, ScreenTitle } from "../../components/ScreenHeader";
 import { returnHome } from "../../utils/navigation";
@@ -9,16 +10,19 @@ import { ProBadge } from "../../components/ProBadge";
 import { useAppTheme } from "../../theme";
 import { AppIcon } from "../../components/AppIcon";
 import {
-  GROUND_COLOR_OPTIONS, NEUTRAL_COLOR_OPTIONS, PHASE_COLOR_OPTIONS, VOLTAGE_OPTIONS,
+  GROUND_COLOR_OPTIONS, NEUTRAL_COLOR_OPTIONS, PHASE_COLOR_OPTIONS, VOLTAGE_OPTIONS, isPanelPresetValid,
 } from "../../utils/panelColors/presetValidation";
-import * as Clipboard from "expo-clipboard";
+import { MAX_SAVED_FIELD_CHARS } from "../../utils/storage/limits";
+import { copyText } from "../../utils/copyText";
 import * as Haptics from "expo-haptics";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type LayoutChangeEvent, Keyboard, Modal, ScrollView, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
   BUILT_IN_PANEL_SCHEMES,
+  isPanelCircuit,
+  MAX_CIRCUIT,
   getColorForPhase,
   getNearbyCircuits,
   getPhaseDisplayName,
@@ -28,7 +32,8 @@ import {
 } from "../../utils/panelColors/phase";
 import {
   createCustomPanelScheme,
-  loadPanelColorPreferences,
+  loadPanelColorPreferencesForReview,
+  PanelPreferencesConflictError,
   savePanelColorPreferences,
 } from "../../utils/storage/panelColorPreferences";
 import { NEARBY_GAP, useStyles } from "./styles";
@@ -37,6 +42,8 @@ import { useBetaAccess } from "../../beta";
 
 type OpenSheet = "advanced" | "palette" | null;
 type PanelType = "single-phase" | "three-phase";
+type RetryAction = "save" | "delete" | "undo" | "reload" | { select: PanelColorScheme };
+class PanelAccessChangedError extends Error {}
 
 type CustomDraft = {
   ground: string;
@@ -48,6 +55,7 @@ type CustomDraft = {
   phase2: string;
   phase3: string;
   voltageSystem: string;
+  otherVoltage?: string;
 };
 
 const EMPTY_DRAFT: CustomDraft = {
@@ -89,6 +97,7 @@ function schemeName(scheme: PanelColorScheme, t: (source: string) => string) {
 
 export default function PanelColorsScreen() {
   const beta = useBetaAccess();
+  const pathname = usePathname();
   const styles = useStyles();
   const { t } = useI18n();
   const { theme: { colors } } = useAppTheme();
@@ -100,8 +109,11 @@ export default function PanelColorsScreen() {
   // Leave room for the header, selection, result, phase strip and warning.
   // Let unusually large type scroll rather than clipping labels or shrinking keys.
   const keyHeight = Math.max(48, Math.min(76, Math.floor((availableHeight - (compact ? 408 : 448)) / 5)));
-  const narrow = width < 370 || fontScale > 1.15;
-  const visibleTiles = narrow ? 3 : 5;
+  // Browser text enlargement can leave fontScale at 1. Measure a label outside the tile strip.
+  const [labelHeight, setLabelHeight] = useState(0);
+  const largeText = fontScale > 1.15 || labelHeight > 22;
+  const narrow = width < 380 || largeText;
+  const stackCopy = largeText && width < 440;
   const [circuitInput, setCircuitInput] = useState("");
   const [submittedCircuit, setSubmittedCircuit] = useState<number | null>(null);
   const [anchorCircuit, setAnchorCircuit] = useState<number | null>(null);
@@ -122,12 +134,15 @@ export default function PanelColorsScreen() {
   const storageBusyRef = useRef(false);
   const [storageError, setStorageError] = useState("");
   const [storageInfo, setStorageInfo] = useState("");
-  const retryActionRef = useRef<(() => void) | null>(null);
+  const [retry, setRetry] = useState<RetryAction | null>(null);
+  const pendingEditor = useRef<"new" | "resume" | null>(null);
+  const canCreate = useRef(false);
+  const copyRequest = useRef(0);
   const [deletedPreset, setDeletedPreset] = useState<PanelColorScheme | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [nearbyWidth, setNearbyWidth] = useState(0);
   const nearbyScrollRef = useRef<ScrollView>(null);
-  const circuitEntryActiveRef = useRef(false);
+  const visibleTiles = narrow || (anchorCircuit ?? 0) + NEARBY_RADIUS >= 1000 ? 3 : 5;
 
   const allSchemes = useMemo(
     () => [...BUILT_IN_PANEL_SCHEMES, ...customSchemes],
@@ -138,19 +153,31 @@ export default function PanelColorsScreen() {
   const selectedScheme =
     allSchemes.find(({ id }) => id === selectedSchemeId) ?? allSchemes[0];
 
-  const circuit = submittedCircuit;
+  const needsReview = !isPanelPresetValid(selectedScheme);
+  const otherRepairs = useMemo(() => customSchemes.some(item => !isPanelPresetValid(item)), [customSchemes]);
+  const invalidEntry = !!circuitInput && !isPanelCircuit(Number(circuitInput));
+  const circuit = needsReview ? null : submittedCircuit;
   const phase = circuit ? getPhaseForCircuit(circuit, selectedScheme) : null;
   const phaseColor = phase ? getColorForPhase(selectedScheme, phase) : null;
-  const nearby = anchorCircuit
+  const nearby = !needsReview && anchorCircuit
     ? getNearbyCircuits(anchorCircuit, selectedScheme, NEARBY_RADIUS)
     : [];
   const isBrowsingNearby = !!circuit && !!anchorCircuit && circuit !== anchorCircuit;
-  const enterDisabled = !circuitInput || !!circuit || storageBusy;
+  const shortLookup = compact && isBrowsingNearby;
+  const enterDisabled = !circuitInput || invalidEntry || !!circuit || storageBusy || needsReview;
+
+  // The store can change while the storage layer waits to re-read another tab's changes.
+  useLayoutEffect(() => {
+    canCreate.current = beta.ready && beta.isPro;
+    return () => { canCreate.current = false; };
+  }, [beta.ready, beta.isPro]);
 
   function reloadPreferences() {
+    setRetry(null);
+    setPreferencesLoaded(false);
     setStorageBusy(true);
     setStorageError("");
-    loadPanelColorPreferences().then((preferences) => {
+    loadPanelColorPreferencesForReview().then((preferences) => {
       setCustomSchemes(preferences.customSchemes);
       setSelectedSchemeId(preferences.selectedSchemeId);
       setPreferencesLoaded(true);
@@ -160,7 +187,7 @@ export default function PanelColorsScreen() {
 
   useEffect(() => {
     let active = true;
-    loadPanelColorPreferences().then((preferences) => {
+    loadPanelColorPreferencesForReview().then((preferences) => {
       if (!active) return;
       setCustomSchemes(preferences.customSchemes);
       setSelectedSchemeId(preferences.selectedSchemeId);
@@ -171,34 +198,56 @@ export default function PanelColorsScreen() {
     return () => { active = false; };
   }, []);
 
-  function settleCircuitEntry() {
-    circuitEntryActiveRef.current = false;
-  }
+  // Resume only the editor that opened this offer. A canceled first attempt stays on the keypad.
+  useEffect(() => {
+    if (pathname !== "/panel-colors" || !pendingEditor.current || !beta.ready) return;
+    if (beta.isPro || pendingEditor.current === "resume") setIsCustomEditorOpen(true);
+    pendingEditor.current = null;
+  }, [pathname, beta.ready, beta.isPro]);
 
-  function keepCircuitEntryActive() {
-    circuitEntryActiveRef.current = true;
+  function resetCopy() {
+    copyRequest.current += 1;
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    setCopied(false);
+    setCopyFailed(false);
   }
 
   useEffect(() => () => {
+    copyRequest.current += 1;
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
   }, []);
 
-  async function persist(nextSchemeId: string, nextCustomSchemes = customSchemes) {
+  async function persist(action: RetryAction, nextSchemeId: string, nextCustomSchemes = customSchemes) {
     if (!preferencesLoaded || storageBusyRef.current) return false;
     storageBusyRef.current = true;
+    setRetry(null);
     setStorageBusy(true);
     setStorageError("");
     setStorageInfo("");
     try {
-      await savePanelColorPreferences({ customSchemes: nextCustomSchemes, selectedSchemeId: nextSchemeId });
-      setCopied(false);
-      setCopyFailed(false);
-      setSelectedSchemeId(nextSchemeId);
-      setCustomSchemes(nextCustomSchemes);
-      retryActionRef.current = null;
+      const saved = await savePanelColorPreferences(
+        { customSchemes: nextCustomSchemes, selectedSchemeId: nextSchemeId },
+        { customSchemes, selectedSchemeId },
+        action === "undo" ? deletedPreset ?? undefined : undefined,
+        action === "save" && !editingSchemeId ? () => {
+          if (!canCreate.current) throw new PanelAccessChangedError();
+        } : undefined,
+      );
+      resetCopy();
+      setSelectedSchemeId(saved.selectedSchemeId);
+      setCustomSchemes(saved.customSchemes);
       return true;
-    } catch {
-      setStorageError("Couldn't save on this device. Your previous setup is unchanged.");
+    } catch (error) {
+      if (error instanceof PanelAccessChangedError) {
+        setRetry("save");
+        setStorageError("Pro access changed. Your draft is still here. Retry to check access.");
+      } else if (error instanceof PanelPreferencesConflictError) {
+        setRetry("reload");
+        setStorageError("Saved panels changed elsewhere. Reload to discard local edits and review the latest setups.");
+      } else {
+        setRetry(action);
+        setStorageError("Couldn't save on this device. Your previous setup is unchanged.");
+      }
       return false;
     } finally {
       storageBusyRef.current = false;
@@ -207,17 +256,22 @@ export default function PanelColorsScreen() {
   }
 
   async function selectScheme(scheme: PanelColorScheme) {
-    pulse();
     setOpenSheet(null);
-    retryActionRef.current = () => { void selectScheme(scheme); };
-    await persist(scheme.id);
+    if (!isPanelPresetValid(scheme)) {
+      editCustomScheme(scheme);
+      return;
+    }
+    pulse();
+    await persist({ select: scheme }, scheme.id);
   }
 
   function openCustomEditor() {
     pulse();
     setOpenSheet(null);
     setIsManagePresetsOpen(false);
-    if (!beta.requirePro("New custom panel presets", "/panel-colors")) return;
+    if (needsReview || !beta.ready) return;
+    setStorageError("");
+    setRetry(null);
     setEditingSchemeId(null);
     const single = selectedScheme.phaseOrder.includes("L1");
     setDraft({
@@ -231,11 +285,18 @@ export default function PanelColorsScreen() {
       ground: selectedScheme.colors.ground.name,
     });
     setStorageInfo("");
+    if (!beta.requirePro("New custom panel presets", "/panel-colors")) {
+      pendingEditor.current = "new";
+      return;
+    }
     setIsCustomEditorOpen(true);
   }
 
   function editCustomScheme(scheme: PanelColorScheme) {
     pulse();
+    setRetry(null);
+    setStorageError("");
+    setStorageInfo("");
     const isSinglePhase = scheme.phaseOrder.includes("L1");
     setEditingSchemeId(scheme.id);
     setDraft({
@@ -254,63 +315,44 @@ export default function PanelColorsScreen() {
   }
 
   function handleKey(key: string) {
+    if (storageBusyRef.current || needsReview) return;
     pulse();
-    setCopied(false);
-    setCopyFailed(false);
+    resetCopy();
 
-    if (key === "Clear") {
-      settleCircuitEntry();
-      setCircuitInput("");
-      setSubmittedCircuit(null);
-      setAnchorCircuit(null);
-      return;
-    }
     if (key === "Enter") {
-      submitCircuit();
+      const next = Number(circuitInput);
+      if (!enterDisabled && isPanelCircuit(next)) {
+        setSubmittedCircuit(next);
+        setAnchorCircuit(next);
+      }
       return;
     }
-    if (key === "⌫") {
-      setCircuitInput(circuitInput.slice(0, -1));
-      setSubmittedCircuit(null);
-      setAnchorCircuit(null);
-      keepCircuitEntryActive();
-      return;
-    }
-
-    const value = circuitEntryActiveRef.current ? circuitInput : "";
-    if (value.length >= 4 || (!value && key === "0")) return;
-    setCircuitInput(`${value}${key}`);
     setSubmittedCircuit(null);
     setAnchorCircuit(null);
-    keepCircuitEntryActive();
-  }
-
-  function submitCircuit() {
-    const nextCircuit = Number(circuitInput);
-    if (!circuitInput || !Number.isInteger(nextCircuit) || nextCircuit < 1) return;
-    setSubmittedCircuit(nextCircuit);
-    setAnchorCircuit(nextCircuit);
-    settleCircuitEntry();
-    setCopied(false);
-    pulse();
+    if (key === "Clear") setCircuitInput("");
+    else if (key === "⌫") setCircuitInput(circuitInput.slice(0, -1));
+    else {
+      // Keep the first overflowing digit visible. Never submit a truncated prefix.
+      const value = circuit || circuitInput === "0" ? "" : circuitInput;
+      if (value.length <= String(MAX_CIRCUIT).length) setCircuitInput(value + key);
+    }
   }
 
   const tileWidth = (nearbyWidth - NEARBY_GAP * (visibleTiles - 1)) / visibleTiles;
+  const firstNearby = Number(nearby[0]?.circuit ?? 1);
   const scrollToAnchor = useCallback((animated: boolean) => {
     if (!anchorCircuit || !nearbyWidth) return;
-    const anchorIndex = anchorCircuit - Math.max(1, anchorCircuit - NEARBY_RADIUS);
+    const anchorIndex = anchorCircuit - firstNearby;
     const x = Math.max(0, (anchorIndex - Math.floor(visibleTiles / 2)) * (tileWidth + NEARBY_GAP));
     nearbyScrollRef.current?.scrollTo({ animated, x });
-  }, [anchorCircuit, nearbyWidth, tileWidth, visibleTiles]);
+  }, [anchorCircuit, firstNearby, nearbyWidth, tileWidth, visibleTiles]);
 
   function returnToAnchor() {
     if (!anchorCircuit) return;
     pulse();
-    settleCircuitEntry();
+    resetCopy();
     setCircuitInput(String(anchorCircuit));
     setSubmittedCircuit(anchorCircuit);
-    setCopied(false);
-    setCopyFailed(false);
     scrollToAnchor(true);
   }
 
@@ -325,26 +367,36 @@ export default function PanelColorsScreen() {
 
   async function copyResult() {
     if (!circuit || !phase || !phaseColor) return;
+    resetCopy();
+    const request = copyRequest.current;
 
     try {
-      await Clipboard.setStringAsync(
+      const success = await copyText(
         t("{{scheme}} • {{voltage}} • Circuit {{circuit}} • {{phase}} • Expected color: {{color}}", {
           scheme: `${schemeName(selectedScheme, t)}${selectedScheme.panelLabel ? ` • ${selectedScheme.panelLabel}` : ""}`,
           voltage: selectedScheme.voltageSystem, circuit, phase: t(getPhaseDisplayName(phase)), color: panelColorLabel(phaseColor.name, t),
         }),
       );
+      if (request !== copyRequest.current) return;
+      if (!success) {
+        setCopyFailed(true);
+        return;
+      }
       setCopied(true);
-      setCopyFailed(false);
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       copyTimerRef.current = setTimeout(() => setCopied(false), 1800);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     } catch {
-      setCopyFailed(true);
+      if (request === copyRequest.current) setCopyFailed(true);
     }
   }
 
   async function saveCustomScheme() {
+    if (retry === "reload" || storageBusyRef.current) return;
     if (!editingSchemeId && !beta.requirePro("New custom panel presets", "/panel-colors")) {
+      if (!beta.ready && beta.enabled) return;
+      pendingEditor.current = "resume";
+      setStorageError("");
+      setRetry(null);
       setIsCustomEditorOpen(false);
       return;
     }
@@ -366,8 +418,8 @@ export default function PanelColorsScreen() {
       ? customSchemes.map((item) => item.id === editingSchemeId ? scheme : item)
       : [...customSchemes, scheme];
 
-    retryActionRef.current = () => { void saveCustomScheme(); };
-    if (!await persist(scheme.id, nextCustomSchemes)) return;
+    // Editing a different job must never change the identity of a visible answer.
+    if (!await persist("save", editingSchemeId ? selectedSchemeId : scheme.id, nextCustomSchemes)) return;
     setStorageInfo("Preset saved on this device.");
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
       () => {},
@@ -377,16 +429,15 @@ export default function PanelColorsScreen() {
   }
 
   async function deleteCustomScheme(scheme: PanelColorScheme) {
+    if (retry === "reload") return;
     const nextCustomSchemes = customSchemes.filter(({ id }) => id !== scheme.id);
     const nextSchemeId = selectedSchemeId === scheme.id
       ? BUILT_IN_PANEL_SCHEMES[0].id
       : selectedSchemeId;
 
-    retryActionRef.current = () => { void deleteCustomScheme(scheme); };
-    if (!await persist(nextSchemeId, nextCustomSchemes)) return;
+    if (!await persist("delete", nextSchemeId, nextCustomSchemes)) return;
     if (selectedSchemeId === scheme.id) {
       // A result produced on the removed setup cannot be carried to another panel.
-      settleCircuitEntry();
       setCircuitInput("");
       setSubmittedCircuit(null);
       setAnchorCircuit(null);
@@ -402,18 +453,43 @@ export default function PanelColorsScreen() {
     if (!deletedPreset) return;
     const restored = customSchemes.some((scheme) => scheme.id === deletedPreset.id)
       ? customSchemes : [...customSchemes, deletedPreset];
-    retryActionRef.current = () => { void undoDelete(); };
-    if (!await persist(selectedSchemeId, restored)) return;
+    if (!await persist("undo", selectedSchemeId, restored)) return;
     setDeletedPreset(null);
     setStorageInfo("Preset restored on this device.");
   }
 
+  function discardAndReload() {
+    setDeleteCandidate(null);
+    setIsCustomEditorOpen(false);
+    setIsManagePresetsOpen(false);
+    setEditingSchemeId(null);
+    setDeletedPreset(null);
+    setCircuitInput("");
+    setSubmittedCircuit(null);
+    setAnchorCircuit(null);
+    resetCopy();
+    reloadPreferences();
+  }
+
+  // Keep the pending intent, never the render's access decision or an outdated save callback.
+  function retryStorage() {
+    if (storageBusyRef.current) return;
+    if (!preferencesLoaded) return reloadPreferences();
+    if (retry === "reload") return discardAndReload();
+    if (retry === "save") return void saveCustomScheme();
+    if (retry === "undo") return void undoDelete();
+    if (retry === "delete" && deleteCandidate) return void deleteCustomScheme(deleteCandidate);
+    if (retry && typeof retry === "object") void selectScheme(retry.select);
+  }
+
   const showSetupAlert = !preferencesLoaded || !!storageError || storageBusy;
+  const undoLabel = deletedPreset && !deleteCandidate && !isCustomEditorOpen
+    ? describePanel(deletedPreset, t).label : undefined;
   const storageStatus = (
     <StorageStatus busy={storageBusy} error={storageError} info={storageInfo}
       loading={!preferencesLoaded && !storageError}
-      onRetry={() => preferencesLoaded ? retryActionRef.current?.() : reloadPreferences()}
-      onUndo={deletedPreset && !deleteCandidate && !isCustomEditorOpen ? () => { void undoDelete(); } : undefined} />
+      reload={retry === "reload"} onRetry={retryStorage}
+      undoLabel={undoLabel} onUndo={undoDelete} />
   );
 
   return (
@@ -427,7 +503,7 @@ export default function PanelColorsScreen() {
           }} />
 
         <ScreenTitle>{t("Panel Colors")}</ScreenTitle>
-        <IconButton icon="settings" label="Advanced panel settings" disabled={!preferencesLoaded || storageBusy}
+        <IconButton icon="settings" label="Advanced panel settings" disabled={!preferencesLoaded || storageBusy || needsReview || retry === "reload"}
           onPress={() => {
             pulse();
             setOpenSheet("advanced");
@@ -441,199 +517,225 @@ export default function PanelColorsScreen() {
         showsVerticalScrollIndicator={false}
       >
         {showSetupAlert && storageStatus}
-        {preferencesLoaded ? (
-          <View pointerEvents={storageBusy ? "none" : "auto"} style={[styles.contentStack, !compact && styles.spaciousStack]}>
+        {preferencesLoaded && retry !== "reload" ? (
+          <View pointerEvents={storageBusy ? "none" : "auto"} style={[styles.contentStack, !compact && styles.spaciousStack, shortLookup && styles.shortStack]}>
             <PanelChoiceBar
               onPalette={() => {
                 pulse();
                 setOpenSheet("palette");
               }}
               scheme={selectedScheme}
+              schemes={customSchemes}
             />
 
-            <View style={[styles.resultCard, narrow && styles.narrowResult, { minHeight: compact ? 84 : 108 }]}>
-              <View style={styles.circuitLine}>
-                <Text style={styles.circuitLabel}>{t("CIRCUIT").toLowerCase()}</Text>
-                <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.circuitNumber,
-                  (compact || narrow) && styles.compactNumber,
-                  circuitInput.length >= 4 && styles.longNumber,
-                  !circuitInput && styles.emptyNumber]}>{circuitInput || "—"}</Text>
+            {needsReview ? (
+              <View style={styles.layoutGuide}>
+                <Text accessibilityRole="alert" style={styles.optionTitle}>{t("Check this saved panel before using it.")}</Text>
+                <Text style={styles.optionDescription}>{t("The stored setup has conflicting or unsupported values. Confirm the voltage and colors or select another panel. Your original is still saved.")}</Text>
+                <Pressable accessibilityRole="button" style={styles.keyEnter} onPress={() => editCustomScheme(selectedScheme)}>
+                  <Text style={styles.keyEnterText}>{t("Review setup")}</Text>
+                </Pressable>
               </View>
-
-              {circuit && phase && phaseColor ? (
-                <>
-                  <View
-                    accessible
-                    accessibilityLiveRegion="polite"
-                    accessibilityLabel={t("Circuit {{circuit}}, {{phase}}, {{color}}", {
-                      circuit, phase: t(getPhaseDisplayName(phase)), color: panelColorLabel(phaseColor.name, t),
-                    })}
-                    style={styles.resultBody}
-                  >
-                    <Text style={[styles.colorHeroText, narrow && styles.narrowResultText]}>
-                      {panelColorLabel(phaseColor.name, t).toUpperCase()}
+            ) : (
+              <>
+                <View style={[styles.resultCard, narrow && styles.narrowResult, stackCopy && styles.wrappedResult, { minHeight: compact ? 84 : 108 }]}>
+                  <View style={styles.circuitLine}>
+                    <Text style={styles.circuitLabel} onLayout={event => setLabelHeight(event.nativeEvent.layout.height)}>
+                      {t("CIRCUIT").toLowerCase()}
                     </Text>
-                    <Text style={styles.phaseLabel}>{t(getPhaseDisplayName(phase))}</Text>
+                    <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.circuitNumber,
+                      (compact || narrow) && styles.compactNumber,
+                      circuitInput.length === 3 && styles.threeDigits,
+                      circuitInput.length >= 4 && styles.longNumber,
+                      circuitInput.length > 4 && styles.overflowNumber,
+                      !circuitInput && styles.emptyNumber]}>{circuitInput || "—"}</Text>
                   </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={copyFailed ? t("Retry copying circuit result") : t("Copy circuit result")}
-                    disabled={storageBusy}
-                    onPress={copyResult}
-                    style={styles.copyAction}
-                  >
-                    <ConductorEnd color={phaseColor.hex} size={compact || narrow ? 40 : 52} />
-                    <View style={styles.copyCaption}>
-                      <AppIcon name="copy" size={14} color={colors.primary} />
-                      <Text accessibilityLiveRegion="polite" style={styles.copyActionText}>
-                        {copyFailed ? t("Retry") : copied ? t("Copied") : t("Copy")}
-                      </Text>
-                    </View>
-                  </Pressable>
-                </>
-              ) : (
-                <Text style={styles.emptyDescription}>{t("Type a circuit, then Enter")}</Text>
-              )}
-            </View>
 
-            <View onLayout={handleNearbyLayout} style={styles.nearbySection}>
-              <View style={styles.nearbyHeader}>
-                <Text style={styles.sectionLabel}>{(nearby.length ? t("NEARBY") : t("PATTERN")).toLowerCase()}</Text>
-                {isBrowsingNearby ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={t("Back to circuit {{circuit}}", { circuit: anchorCircuit ?? "" })}
-                    onPress={returnToAnchor}
-                    style={styles.anchorAction}
-                  >
-                    <AppIcon name="back" size={15} />
-                    <Text style={styles.anchorText}>{t("Back to")} {anchorCircuit}</Text>
-                  </Pressable>
-                ) : nearby.length ? (
-                  <Text style={styles.swipeHint}>{t("Swipe to browse ↔")}</Text>
-                ) : null}
-              </View>
-              {nearby.length > 0 ? (
-                <View style={styles.nearbyViewport}>
-                  <ScrollView
-                    contentContainerStyle={styles.nearbyRow}
-                    decelerationRate="fast"
-                    horizontal
-                    onContentSizeChange={() => scrollToAnchor(false)}
-                    onScrollBeginDrag={settleCircuitEntry}
-                    ref={nearbyScrollRef}
-                    showsHorizontalScrollIndicator={false}
-                    snapToAlignment="start"
-                    snapToInterval={nearbyWidth ? tileWidth + NEARBY_GAP : undefined}
-                  >
-                    {nearby.map((item) => {
-                      const isSelected = item.circuit === circuit;
-                      const isAnchor = item.circuit === anchorCircuit;
-                      return (
+                  {circuit && phase && phaseColor ? (
+                    <>
+                      <View style={[styles.resultBody, narrow && styles.narrowResultBody]}>
+                        <Text style={styles.expectedLabel}>{t("Expected color")}</Text>
+                        <View
+                          accessible
+                          accessibilityLiveRegion="polite"
+                          accessibilityLabel={t("Circuit {{circuit}}, {{phase}}, {{color}}", {
+                            circuit, phase: t(getPhaseDisplayName(phase)), color: panelColorLabel(phaseColor.name, t),
+                          })}
+                        >
+                          <Text style={[styles.colorHeroText, narrow && styles.narrowResultText]}>
+                            {panelColorLabel(phaseColor.name, t).toUpperCase()}
+                          </Text>
+                          <Text style={styles.phaseLabel}>{t(getPhaseDisplayName(phase))}</Text>
+                        </View>
+                      </View>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={copyFailed ? t("Retry copying circuit result") : t("Copy circuit result")}
+                        disabled={storageBusy}
+                        onPress={copyResult}
+                        style={[styles.copyAction, stackCopy && styles.copyRow]}
+                      >
+                        <ConductorEnd color={phaseColor.hex} size={compact || narrow ? 40 : 52} />
+                        <View style={styles.copyCaption}>
+                          {(!narrow || stackCopy) && <AppIcon name="copy" size={14} color={colors.primary} />}
+                          <Text accessibilityLiveRegion="polite" style={styles.copyActionText}>
+                            {copyFailed ? t("Retry") : copied ? t("Copied") : t("Copy")}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    </>
+                  ) : invalidEntry ? (
+                    <Text accessibilityRole="alert" style={[styles.emptyDescription, styles.storageError]}>
+                      {t("Enter a circuit from 1 to {{max}}.", { max: MAX_CIRCUIT })}
+                    </Text>
+                  ) : (
+                    <Text style={styles.emptyDescription}>{t("Type a circuit, then Enter")}</Text>
+                  )}
+                </View>
+
+                <View onLayout={handleNearbyLayout} style={styles.nearbySection}>
+                  <View style={styles.nearbyHeader}>
+                    <Text style={styles.sectionLabel}>{(nearby.length ? t("NEARBY") : t("PATTERN")).toLowerCase()}</Text>
+                    {isBrowsingNearby ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={t("Back to circuit {{circuit}}", { circuit: anchorCircuit ?? "" })}
+                        onPress={returnToAnchor}
+                        style={styles.anchorAction}
+                      >
+                        <AppIcon name="back" size={15} />
+                        <Text style={styles.anchorText}>{t("Back to")} {anchorCircuit}</Text>
+                      </Pressable>
+                    ) : nearby.length ? (
+                      <Text style={styles.swipeHint}>{t("Swipe to browse ↔")}</Text>
+                    ) : null}
+                  </View>
+                  {nearby.length > 0 ? (
+                    <View style={styles.nearbyViewport}>
+                      <ScrollView
+                        contentContainerStyle={styles.nearbyRow}
+                        decelerationRate="fast"
+                        horizontal
+                        onContentSizeChange={() => scrollToAnchor(false)}
+                        ref={nearbyScrollRef}
+                        showsHorizontalScrollIndicator={false}
+                        snapToAlignment="start"
+                        snapToInterval={nearbyWidth ? tileWidth + NEARBY_GAP : undefined}
+                      >
+                        {nearby.map((item) => {
+                          const isSelected = item.circuit === circuit;
+                          const isAnchor = item.circuit === anchorCircuit;
+                          return (
+                            <Pressable
+                              accessibilityLabel={t("Circuit {{circuit}}, {{phase}}, {{color}}", { circuit: item.circuit, phase: t(getPhaseDisplayName(item.phase)), color: panelColorLabel(item.color.name, t) }) + (isAnchor ? t(", original circuit") : "")}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: isSelected }}
+                              aria-pressed={isSelected}
+                              key={item.circuit}
+                              onPress={() => {
+                                pulse();
+                                resetCopy();
+                                setCircuitInput(String(item.circuit));
+                                setSubmittedCircuit(item.circuit);
+                              }}
+                              style={({ pressed }) => [
+                                styles.nearbyItem,
+                                nearbyWidth > 0
+                                  ? { width: tileWidth }
+                                  : undefined,
+                                isSelected && styles.nearbyItemSelected,
+                                pressed && styles.pressed,
+                              ]}
+                            >
+                              <View style={styles.nearbyIdentity}>
+                                <View style={[styles.nearbyDot, { backgroundColor: item.color.hex }]} />
+                                <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.nearbyCircuit, isSelected && styles.nearbyCircuitSelected]}>
+                                  {item.circuit}
+                                </Text>
+                              </View>
+                              <Text style={styles.nearbyColor}>
+                                {panelColorLabel(item.color.name, t)}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </ScrollView>
+                    </View>
+                  ) : (
+                    <View style={styles.nearbyRow}>
+                      {selectedScheme.phaseOrder.map((id) => {
+                        const color = getColorForPhase(selectedScheme, id);
+                        return (
+                          <View key={id} style={[styles.nearbyItem, styles.patternItem]}>
+                            <View style={styles.nearbyIdentity}>
+                              <View style={[styles.nearbyDot, { backgroundColor: color.hex }]} />
+                              <Text style={styles.patternPhase}>{t(getPhaseDisplayName(id))}</Text>
+                            </View>
+                            <Text style={styles.patternColor}>{panelColorLabel(color.name, t)}</Text>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  )}
+                </View>
+
+                <View accessibilityLabel={t("Circuit number keypad")} style={[styles.keypad, shortLookup && styles.shortStack]}>
+                  {KEYPAD_ROWS.map((row) => (
+                    <View key={row.join("-")} style={styles.keypadRow}>
+                      {row.map((key) => (
                         <Pressable
-                          accessibilityLabel={t("Circuit {{circuit}}, {{phase}}, {{color}}", { circuit: item.circuit, phase: t(getPhaseDisplayName(item.phase)), color: panelColorLabel(item.color.name, t) }) + (isAnchor ? t(", original circuit") : "")}
+                          accessibilityLabel={key === "⌫" ? t("Backspace") : t(key)}
                           accessibilityRole="button"
-                          accessibilityState={{ selected: isSelected }}
-                          key={item.circuit}
-                          onPress={() => {
-                            pulse();
-                            settleCircuitEntry();
-                            setCircuitInput(String(item.circuit));
-                            setSubmittedCircuit(item.circuit);
-                            if (!anchorCircuit) setAnchorCircuit(item.circuit);
-                            setCopied(false);
-                            setCopyFailed(false);
-                          }}
+                          key={key}
+                          onPress={() => handleKey(key)}
                           style={({ pressed }) => [
-                            styles.nearbyItem,
-                            nearbyWidth > 0
-                              ? { width: tileWidth }
-                              : undefined,
-                            isSelected && styles.nearbyItemSelected,
-                            pressed && styles.pressed,
+                            styles.key,
+                            { minHeight: keyHeight },
+                            key === "Clear" && styles.keyClear,
+                            key === "⌫" && styles.keyUtility,
+                            pressed && styles.keyPressed,
                           ]}
                         >
-                          <View style={styles.nearbyIdentity}>
-                            <View style={[styles.nearbyDot, { backgroundColor: item.color.hex }]} />
-                            <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.nearbyCircuit, isSelected && styles.nearbyCircuitSelected]}>
-                              {item.circuit}
-                            </Text>
-                          </View>
-                          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={styles.nearbyColor}>
-                            {panelColorLabel(item.color.name, t)}
+                          <Text
+                            style={[
+                              styles.keyText,
+                              key === "Clear" && styles.keyClearText,
+                              key === "⌫" && styles.keyUtilityText,
+                            ]}
+                          >
+                            {t(key)}
                           </Text>
                         </Pressable>
-                      );
-                    })}
-                  </ScrollView>
-                </View>
-              ) : (
-                <View style={styles.nearbyRow}>
-                  {selectedScheme.phaseOrder.map((id) => {
-                    const color = getColorForPhase(selectedScheme, id);
-                    return (
-                      <View key={id} style={[styles.nearbyItem, styles.patternItem]}>
-                        <View style={styles.nearbyIdentity}>
-                          <View style={[styles.nearbyDot, { backgroundColor: color.hex }]} />
-                          <Text style={styles.patternPhase}>{t(getPhaseDisplayName(id))}</Text>
-                        </View>
-                        <Text style={styles.patternColor}>{panelColorLabel(color.name, t)}</Text>
-                      </View>
-                    );
-                  })}
-                </View>
-              )}
-            </View>
-
-            <View accessibilityLabel={t("Circuit number keypad")} style={styles.keypad}>
-              {KEYPAD_ROWS.map((row) => (
-                <View key={row.join("-")} style={styles.keypadRow}>
-                  {row.map((key) => (
-                    <Pressable
-                      accessibilityLabel={key === "⌫" ? t("Backspace") : t(key)}
-                      accessibilityRole="button"
-                      key={key}
-                      onPress={() => handleKey(key)}
-                      style={({ pressed }) => [
-                        styles.key,
-                        { minHeight: keyHeight },
-                        key === "Clear" && styles.keyClear,
-                        key === "⌫" && styles.keyUtility,
-                        pressed && styles.keyPressed,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.keyText,
-                          key === "Clear" && styles.keyClearText,
-                          key === "⌫" && styles.keyUtilityText,
-                        ]}
-                      >
-                        {t(key)}
-                      </Text>
-                    </Pressable>
+                      ))}
+                    </View>
                   ))}
+                  <Pressable
+                    accessibilityLabel={t("Enter circuit number")}
+                    accessibilityRole="button"
+                    disabled={enterDisabled}
+                    onPress={() => handleKey("Enter")}
+                    style={({ pressed }) => [
+                      styles.keyEnter,
+                      { minHeight: keyHeight },
+                      enterDisabled && styles.keyDisabled,
+                      pressed && styles.keyPressed,
+                    ]}
+                  >
+                    <Text style={[styles.keyEnterText, enterDisabled && styles.keyDisabledText]}>{t("Enter")}</Text>
+                  </Pressable>
                 </View>
-              ))}
-              <Pressable
-                accessibilityLabel={t("Enter circuit number")}
-                accessibilityRole="button"
-                disabled={enterDisabled}
-                onPress={() => handleKey("Enter")}
-                style={({ pressed }) => [
-                  styles.keyEnter,
-                  { minHeight: keyHeight },
-                  enterDisabled && styles.keyDisabled,
-                  pressed && styles.keyPressed,
-                ]}
-              >
-                <Text style={[styles.keyEnterText, enterDisabled && styles.keyDisabledText]}>{t("Enter")}</Text>
-              </Pressable>
-            </View>
 
+                <Text style={styles.notice}>
+                  {t("Match the panel schedule or job standard. This guide does not verify wiring or whether a circuit is energized.")}</Text>
+              </>
+            )}
             {!showSetupAlert && storageStatus}
-            <Text style={styles.notice}>
-              {t("Match the panel schedule or job standard. This guide does not verify wiring or whether a circuit is energized.")}</Text>
+            {!needsReview && otherRepairs && (
+              <Pressable accessibilityRole="button" style={styles.resultAction}
+                onPress={() => setIsManagePresetsOpen(true)}>
+                <Text style={styles.copyActionText}>{t("Review saved panels before backing up")}</Text>
+              </Pressable>
+            )}
           </View>
         ) : null}
       </ScrollView>
@@ -661,7 +763,7 @@ export default function PanelColorsScreen() {
         }}
         onSelect={selectScheme}
         schemes={allSchemes}
-        selectedScheme={selectedScheme}
+        selectedScheme={needsReview ? BUILT_IN_PANEL_SCHEMES[0] : selectedScheme}
       />
 
       <CustomSchemeModal
@@ -671,15 +773,16 @@ export default function PanelColorsScreen() {
         isEditing={!!editingSchemeId}
         isOpen={isCustomEditorOpen}
         onChange={(next) => {
-          if (storageBusyRef.current) return;
+          if (storageBusyRef.current || retry === "reload") return;
           setDraft(next);
           setStorageError("");
-          retryActionRef.current = null;
+          setRetry(null);
         }}
         onClose={() => {
           if (storageBusyRef.current) return;
+          if (retry === "reload") return discardAndReload();
           setStorageError("");
-          retryActionRef.current = null;
+          setRetry(null);
           setIsCustomEditorOpen(false);
           setEditingSchemeId(null);
         }}
@@ -691,9 +794,13 @@ export default function PanelColorsScreen() {
         status={storageStatus}
         isOpen={isManagePresetsOpen}
         onClose={() => {
-          if (!storageBusyRef.current) setIsManagePresetsOpen(false);
+          if (storageBusyRef.current) return;
+          if (retry === "reload") return discardAndReload();
+          setIsManagePresetsOpen(false);
         }}
         onDelete={(scheme) => {
+          setStorageError("");
+          setRetry(null);
           setIsManagePresetsOpen(false);
           setDeleteCandidate(scheme);
         }}
@@ -706,8 +813,9 @@ export default function PanelColorsScreen() {
         status={storageBusy || storageError ? storageStatus : null}
         onCancel={() => {
           if (storageBusyRef.current) return;
+          if (retry === "reload") return discardAndReload();
           setStorageError("");
-          retryActionRef.current = null;
+          setRetry(null);
           setDeleteCandidate(null);
           setIsManagePresetsOpen(true);
         }}
@@ -720,24 +828,26 @@ export default function PanelColorsScreen() {
   );
 }
 
-function StorageStatus({ busy, loading, error, info, onRetry, onUndo }: {
+function StorageStatus({ busy, loading, error, info, reload, onRetry, onUndo, undoLabel }: {
   busy: boolean; loading: boolean; error: string; info: string;
-  onRetry: () => void; onUndo?: () => void;
+  reload: boolean; onRetry: () => void; onUndo: () => void; undoLabel?: string;
 }) {
   const styles = useStyles();
   const { t } = useI18n();
 
-  if (!busy && !loading && !error && !info && !onUndo) return null;
+  if (!busy && !loading && !error && !info && !undoLabel) return null;
   return (
     <View style={styles.storageNotice}>
       <Text accessibilityLiveRegion="polite" accessibilityRole={error ? "alert" : undefined}
         style={[styles.storageText, !!error && styles.storageError]}>
-        {busy ? t("Saving your setup…") : loading ? t("Loading saved setups…") : t(error || info || "Preset removed.")}
+        {loading ? t("Loading saved setups…") : busy ? t("Saving your setup…") : error ? t(error)
+          : undoLabel ? t("Removed {{panel}}", { panel: undoLabel }) : t(info)}
       </Text>
       {error && !busy ? <Pressable accessibilityRole="button" onPress={onRetry} style={styles.resultAction}>
-        <Text style={styles.copyActionText}>{t("Retry")}</Text>
+        <Text style={styles.copyActionText}>{reload ? t("Reload") : t("Retry")}</Text>
       </Pressable> : null}
-      {onUndo && !error ? <Pressable accessibilityRole="button" disabled={busy} onPress={onUndo} style={styles.resultAction}>
+      {undoLabel && !error && !busy ? <Pressable accessibilityRole="button"
+        accessibilityLabel={t("Undo removal of {{panel}}", { panel: undoLabel })} onPress={onUndo} style={styles.resultAction}>
         <Text style={styles.copyActionText}>{t("Undo")}</Text>
       </Pressable> : null}
     </View>
@@ -768,27 +878,79 @@ function SupportedLayout({ scheme }: { scheme: PanelColorScheme }) {
 function PanelChoiceBar({
   onPalette,
   scheme,
+  schemes = [],
 }: {
   onPalette: () => void;
   scheme: PanelColorScheme;
+  schemes?: PanelColorScheme[];
 }) {
   const styles = useStyles();
   const { t } = useI18n();
+  const { name, panelId, label, colors, valid } = describePanel(scheme, t);
+  const ambiguous = !scheme.isBuiltIn && schemes.some((other) =>
+    other.id !== scheme.id && other.voltageSystem === scheme.voltageSystem &&
+    other.name.trim().toLowerCase() === scheme.name.trim().toLowerCase() &&
+    (other.panelLabel ?? "").trim().toLowerCase() === (scheme.panelLabel ?? "").trim().toLowerCase());
 
   return (
     <Pressable
-      accessibilityLabel={t("Panel colors: {{name}}", { name: schemeName(scheme, t) })}
-      accessibilityHint={scheme.voltageSystem}
+      accessibilityLabel={t("Panel colors: {{name}}", { name: label })}
       accessibilityRole="button"
       onPress={onPalette}
       style={({ pressed }) => [styles.paletteButton, pressed && styles.pressed]}
     >
-      <Text numberOfLines={2} style={styles.paletteContext}>
-        {schemeName(scheme, t)}{scheme.panelLabel ? ` • ${scheme.panelLabel}` : ""}
-      </Text>
-      <Text style={styles.activePaletteName}>{scheme.voltageSystem}</Text>
+      {scheme.isBuiltIn ? (
+        <Text style={styles.paletteContext}>{name}</Text>
+      ) : (
+        <View style={styles.optionCopy}>
+          <Text numberOfLines={panelId ? 1 : 2} style={styles.optionTitle}>{name}</Text>
+          {!!panelId && <Text numberOfLines={1} ellipsizeMode="middle" style={styles.panelId}>{panelId}</Text>}
+          {valid && ambiguous && <Text style={styles.optionDescription}>{colors}</Text>}
+        </View>
+      )}
+      <Text style={styles.activePaletteName}>{valid ? scheme.voltageSystem : t("Review setup")}</Text>
       <AppIcon name="down" size={18} />
     </Pressable>
+  );
+}
+
+// Keep both ends of long pasted labels in menus. The editor retains the full text.
+function shortPanelText(value: string) {
+  if (value.length <= 160) return value;
+  const start = Array.from(value.slice(0, 200)).slice(0, 100).join("");
+  const end = Array.from(value.slice(-96)).slice(-48).join("");
+  return `${start}…${end}`;
+}
+
+// Preserve user-authored labels. A saved swatch alone cannot identify a job or panel.
+function describePanel(scheme: PanelColorScheme, t: (source: string) => string) {
+  const name = shortPanelText(schemeName(scheme, t).trim()) || t("Unnamed preset");
+  const panelId = shortPanelText(scheme.panelLabel?.trim() ?? "");
+  const voltage = shortPanelText(scheme.voltageSystem);
+  const valid = scheme.isBuiltIn || isPanelPresetValid(scheme);
+  const colors = valid
+    ? scheme.phaseOrder.map(phase => panelColorLabel(getColorForPhase(scheme, phase).name, t)).join(" • ")
+    : t("Review setup");
+  const label = [name, panelId, voltage, !scheme.isBuiltIn && colors].filter(Boolean).join(", ");
+  return { name, panelId, voltage, valid, colors, label };
+}
+
+function SavedPanelInfo({ scheme, details }: {
+  scheme: PanelColorScheme;
+  details: ReturnType<typeof describePanel>;
+}) {
+  const styles = useStyles();
+  const { name, panelId, voltage, valid, colors } = details;
+  return (
+    <>
+      {valid && <PhaseSwatches scheme={scheme} />}
+      <View style={styles.optionCopy}>
+        <Text style={styles.paletteOptionTitle}>{name}</Text>
+        {!!panelId && <Text style={styles.panelId}>{panelId}</Text>}
+        <Text style={styles.optionDescription}>{voltage}</Text>
+        <Text style={valid ? styles.optionDescription : styles.reviewLabel}>{colors}</Text>
+      </View>
+    </>
   );
 }
 
@@ -831,6 +993,7 @@ function PaletteModal({
   const { t } = useI18n();
   const beta = useBetaAccess();
   const newPresetLocked = beta.restricted && !beta.isPro;
+  const needsReview = customSchemes.some(scheme => scheme.id === selectedSchemeId && !isPanelPresetValid(scheme));
 
   return (
     <Modal animationType="fade" onRequestClose={onClose} transparent visible={isOpen}>
@@ -875,21 +1038,23 @@ function PaletteModal({
             </>
           )}
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${t("Save a job preset")}${beta.restricted ? ", Pro" : ""}`}
-            onPress={onAddCustom}
-            style={({ pressed }) => [styles.differentColorsButton, newPresetLocked && styles.proChoiceLocked, pressed && styles.pressed]}
-          >
-            <Text style={styles.differentColorsIcon}>＋</Text>
-            <View style={styles.optionCopy}>
-              <View style={styles.proChoiceTitleRow}>
-                <Text style={[styles.optionTitle, styles.proChoiceTitle]}>{t("Save a job preset")}</Text>
-                {beta.restricted ? <ProBadge locked={newPresetLocked} /> : null}
+          {!needsReview && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${t("Save a job preset")}${beta.restricted ? ", Pro" : ""}`}
+              onPress={onAddCustom}
+              style={({ pressed }) => [styles.differentColorsButton, newPresetLocked && styles.proChoiceLocked, pressed && styles.pressed]}
+            >
+              <Text style={styles.differentColorsIcon}>＋</Text>
+              <View style={styles.optionCopy}>
+                <View style={styles.proChoiceTitleRow}>
+                  <Text style={[styles.optionTitle, styles.proChoiceTitle]}>{t("Save a job preset")}</Text>
+                  {beta.restricted ? <ProBadge locked={newPresetLocked} /> : null}
+                </View>
+                <Text style={styles.optionDescription}>{t("Save the colors used on this job")}</Text>
               </View>
-              <Text style={styles.optionDescription}>{t("Save the colors used on this job")}</Text>
-            </View>
-          </Pressable>
+            </Pressable>
+          )}
           <Text style={styles.deviceNote}>{t("Saved on this device. Not synced or backed up to an account.")}</Text>
           </ScrollView>
           <Text style={styles.sheetNotice}>{t("Confirm the choice against the panel schedule or job standard.")}</Text>
@@ -903,35 +1068,47 @@ function PaletteOption({
   isSelected,
   onPress,
   scheme,
+  technical = false,
 }: {
   isSelected: boolean;
   onPress: () => void;
   scheme: PanelColorScheme;
+  technical?: boolean;
 }) {
   const styles = useStyles();
   const { t } = useI18n();
+  const details = describePanel(scheme, t);
+  const description = scheme.isBuiltIn ? t(technical ? scheme.configurationLabel : getPaletteCaption(scheme)) : "";
+  const label = technical
+    ? [details.voltage, details.name, details.panelId, scheme.isBuiltIn ? description : details.colors].filter(Boolean).join(", ")
+    : scheme.isBuiltIn ? `${details.label}, ${description}` : details.label;
   return (
     <Pressable
-      accessibilityLabel={`${schemeName(scheme, t)}, ${t(getPaletteCaption(scheme))}`}
+      accessibilityLabel={label}
       accessibilityState={{ selected: isSelected }}
+      aria-pressed={isSelected}
       accessibilityRole="button"
       onPress={onPress}
       style={({ pressed }) => [
-        styles.paletteOption,
+        technical ? styles.option : styles.paletteOption,
         styles.proChoiceAvailable,
         isSelected && styles.optionSelected,
         pressed && styles.pressed,
       ]}
     >
-      <PhaseSwatches scheme={scheme} />
-      <View style={styles.optionCopy}>
-        <View style={styles.proChoiceTitleRow}>
-          <Text style={[styles.paletteOptionTitle, styles.proChoiceTitle]}>{schemeName(scheme, t)}</Text>
-        </View>
-        <Text style={styles.optionDescription}>
-          {scheme.isBuiltIn ? `${scheme.voltageSystem} · ` : ""}{t(getPaletteCaption(scheme))}
-        </Text>
-      </View>
+      {scheme.isBuiltIn ? (
+        <>
+          <PhaseSwatches scheme={scheme} />
+          <View style={styles.optionCopy}>
+            <Text style={technical ? styles.optionTitle : styles.paletteOptionTitle}>
+              {technical ? details.voltage : details.name}
+            </Text>
+            <Text style={styles.optionDescription}>
+              {technical ? description : `${details.voltage} · ${description}`}
+            </Text>
+          </View>
+        </>
+      ) : <SavedPanelInfo scheme={scheme} details={details} />}
       {isSelected && <Text style={styles.optionCheck}>✓</Text>}
     </Pressable>
   );
@@ -958,6 +1135,7 @@ function AdvancedModal({
   const { t } = useI18n();
   const beta = useBetaAccess();
   const newPresetLocked = beta.restricted && !beta.isPro;
+  const selected = describePanel(selectedScheme, t);
 
   return (
     <Modal animationType="fade" onRequestClose={onClose} transparent visible={isOpen}>
@@ -967,42 +1145,30 @@ function AdvancedModal({
           <SheetHeader eyebrow={t("ADVANCED")} onClose={onClose} title={t("Panel details")} />
 
           <ScrollView showsVerticalScrollIndicator={false}>
-            <View style={styles.detailsCard}>
-              <DetailRow label={t("SYSTEM")} value={selectedScheme.voltageSystem} />
-              <DetailRow label={t("LAYOUT")} value={t(selectedScheme.configurationLabel)} />
-              <DetailRow label={t("PATTERN")} value={selectedScheme.phaseOrder.join(" → ")} />
-              <DetailRow label={t("NEUTRAL")} value={panelColorLabel(selectedScheme.colors.neutral.name, t)} />
-              <DetailRow label={t("GROUND")} value={panelColorLabel(selectedScheme.colors.ground.name, t)} />
-            </View>
-            <SupportedLayout scheme={selectedScheme} />
+            {selected.valid && (
+              <>
+                <View style={styles.detailsCard}>
+                  {!selectedScheme.isBuiltIn && <DetailRow label={t("SAVED")} value={[selected.name, selected.panelId].filter(Boolean).join(" • ")} />}
+                  <DetailRow label={t("SYSTEM")} value={selectedScheme.voltageSystem} />
+                  <DetailRow label={t("LAYOUT")} value={t(selectedScheme.configurationLabel)} />
+                  <DetailRow label={t("PATTERN")} value={selectedScheme.phaseOrder.join(" → ")} />
+                  <DetailRow label={t("NEUTRAL")} value={panelColorLabel(selectedScheme.colors.neutral.name, t)} />
+                  <DetailRow label={t("GROUND")} value={panelColorLabel(selectedScheme.colors.ground.name, t)} />
+                </View>
+                <SupportedLayout scheme={selectedScheme} />
+              </>
+            )}
 
             <Text style={styles.savedLabel}>{t("TECHNICAL PRESETS")}</Text>
             <View style={styles.optionList}>
               {schemes.map((scheme) => (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`${scheme.voltageSystem}, ${scheme.isBuiltIn ? t(scheme.configurationLabel) : scheme.name}`}
-                  accessibilityState={{ selected: scheme.id === selectedScheme.id }}
+                <PaletteOption
+                  technical
+                  isSelected={scheme.id === selectedScheme.id}
                   key={scheme.id}
                   onPress={() => onSelect(scheme)}
-                  style={({ pressed }) => [
-                    styles.option,
-                    styles.proChoiceAvailable,
-                    scheme.id === selectedScheme.id && styles.optionSelected,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <PhaseSwatches scheme={scheme} />
-                  <View style={styles.optionCopy}>
-                    <View style={styles.proChoiceTitleRow}>
-                      <Text style={[styles.optionTitle, styles.proChoiceTitle]}>{scheme.voltageSystem}</Text>
-                    </View>
-                    <Text style={styles.optionDescription}>
-                      {scheme.isBuiltIn ? t(scheme.configurationLabel) : scheme.name}
-                    </Text>
-                  </View>
-                  {scheme.id === selectedScheme.id && <Text style={styles.optionCheck}>✓</Text>}
-                </Pressable>
+                  scheme={scheme}
+                />
               ))}
             </View>
 
@@ -1096,10 +1262,12 @@ function CustomSchemeModal({
   }
 
   function setPanelType(panelType: PanelType) {
+    if (panelType === draft.panelType) return;
     onChange({
       ...draft,
       panelType,
-      voltageSystem: VOLTAGE_OPTIONS[panelType][0],
+      otherVoltage: draft.voltageSystem,
+      voltageSystem: draft.otherVoltage ?? VOLTAGE_OPTIONS[panelType][0],
     });
   }
 
@@ -1111,7 +1279,11 @@ function CustomSchemeModal({
     : [draft.phase1, draft.phase2, draft.phase3];
   const normalizedPhaseColors = selectedPhaseColors.map((color) => color.trim().toLowerCase());
   const hasDuplicatePhaseColors = new Set(normalizedPhaseColors).size !== normalizedPhaseColors.length;
-  const canSave = !!draft.name.trim() && !hasDuplicatePhaseColors && !busy;
+  const tooLong = draft.name.trim().length > MAX_SAVED_FIELD_CHARS || draft.panelLabel.trim().length > MAX_SAVED_FIELD_CHARS;
+  const unsupported = !VOLTAGE_OPTIONS[draft.panelType].includes(draft.voltageSystem)
+    || !selectedPhaseColors.every(color => PHASE_COLOR_OPTIONS.includes(color))
+    || !NEUTRAL_COLOR_OPTIONS.includes(draft.neutral) || !GROUND_COLOR_OPTIONS.includes(draft.ground);
+  const canSave = !!draft.name.trim() && !tooLong && !unsupported && !hasDuplicatePhaseColors && !busy;
 
   return (
     <Modal animationType="slide" onRequestClose={onClose} presentationStyle="fullScreen" visible={isOpen}>
@@ -1133,84 +1305,94 @@ function CustomSchemeModal({
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {status}
           <View pointerEvents={busy ? "none" : "auto"} style={styles.editorFields}>
-          <View style={styles.editorIntro}>
-            <Text style={styles.editorIntroTitle}>{t("Match the panel in front of you.")}</Text>
-            <Text style={styles.editorIntroText}>{t("Choose from known conductor colors, then confirm everything against the panel schedule or job standard.")}</Text>
-          </View>
-
-          <DraftField
-            label={t("JOB / PRESET NAME")}
-            onChangeText={(value) => field("name", value)}
-            placeholder={t("Hospital Project")}
-            showDone
-            value={draft.name}
-          />
-          <DraftField label={t("PANEL ID (OPTIONAL)")} onChangeText={(value) => field("panelLabel", value)}
-            placeholder={t("Panel L2 • Second floor")} showDone value={draft.panelLabel} />
-
-          <ChoiceSection
-            label={t("PANEL TYPE")}
-            onSelect={(value) => setPanelType(value as PanelType)}
-            options={[
-              { label: "Three-phase", value: "three-phase" },
-              { label: "Single-phase", value: "single-phase" },
-            ]}
-            value={draft.panelType}
-          />
-
-          <ChoiceSection
-            label={t("VOLTAGE SYSTEM")}
-            onSelect={(value) => field("voltageSystem", value)}
-            options={VOLTAGE_OPTIONS[draft.panelType].map((value) => ({ label: value, value }))}
-            value={draft.voltageSystem}
-          />
-
-          <Text style={styles.colorSectionLabel}>{t("CONDUCTOR COLORS")}</Text>
-          <Text style={styles.colorSectionHelp}>
-            {t("Use the visible phase identifiers for this job. Each phase or leg needs a different selection.")}</Text>
-          <View style={styles.colorFields}>
-            <ColorChoiceRow label={phaseLabels[0]} onSelect={(value) => field("phase1", value)} options={PHASE_COLOR_OPTIONS} unavailableOptions={selectedPhaseColors.slice(1)} value={draft.phase1} />
-            <ColorChoiceRow label={phaseLabels[1]} onSelect={(value) => field("phase2", value)} options={PHASE_COLOR_OPTIONS} unavailableOptions={[draft.phase1, ...(draft.panelType === "three-phase" ? [draft.phase3] : [])]} value={draft.phase2} />
-            {draft.panelType === "three-phase" && (
-              <ColorChoiceRow label={phaseLabels[2]} onSelect={(value) => field("phase3", value)} options={PHASE_COLOR_OPTIONS} unavailableOptions={[draft.phase1, draft.phase2]} value={draft.phase3} />
-            )}
-            <ColorChoiceRow label={t("NEUTRAL")} onSelect={(value) => field("neutral", value)} options={NEUTRAL_COLOR_OPTIONS} value={draft.neutral} />
-            <ColorChoiceRow label={t("GROUND")} onSelect={(value) => field("ground", value)} options={GROUND_COLOR_OPTIONS} value={draft.ground} />
-          </View>
-
-          {hasDuplicatePhaseColors && (
-            <Text accessibilityRole="alert" style={styles.colorValidationError}>
-              {t("Choose a different identifier for each phase or leg before saving.")}</Text>
-          )}
-
-          <View style={styles.presetSummary}>
-            <Text style={styles.presetSummaryLabel}>{t("PRESET SUMMARY")}</Text>
-            <Text style={styles.presetSummaryName}>{draft.name.trim() || t("Unnamed preset")}</Text>
-            {draft.panelLabel.trim() ? <Text style={styles.presetSummaryMeta}>{draft.panelLabel.trim()}</Text> : null}
-            <Text style={styles.presetSummaryMeta}>{draft.voltageSystem} • {draft.panelType === "three-phase" ? t("Three-phase") : t("Single-phase")}</Text>
-            <View style={styles.presetSummaryColors}>
-              {selectedPhaseColors.map((color, index) => (
-                <View key={`${color}-${index}`} style={styles.presetSummaryColor}>
-                  <View style={[styles.summaryDot, { backgroundColor: makeConductorColor(color).hex }]} />
-                  <Text style={styles.presetSummaryColorText}>{t(phaseLabels[index])} {panelColorLabel(color, t)}</Text>
-                </View>
-              ))}
+            <View style={styles.editorIntro}>
+              <Text style={styles.editorIntroTitle}>{t("Match the panel in front of you.")}</Text>
+              <Text style={styles.editorIntroText}>{t("Choose from known conductor colors, then confirm everything against the panel schedule or job standard.")}</Text>
             </View>
-            <Text style={styles.presetSummarySupport}>{t("Neutral")} {panelColorLabel(draft.neutral, t)} {t("• Ground")} {panelColorLabel(draft.ground, t)}</Text>
-            <Text style={styles.presetSummarySupport}>{t("Standard paired rows: 1/2, 3/4, 5/6. Voltage is a label, not a different numbering layout.")}</Text>
-          </View>
-          <Text style={styles.deviceNote}>{t("For standard paired-row panels only. Other numbering, tandem labels, and high-leg arrangements are not verified by this tool. Saved on this device only.")}</Text>
 
-          <Pressable
-            accessibilityRole="button"
-            disabled={!canSave}
-            onPress={onSave}
-            style={({ pressed }) => [styles.saveButton, !canSave && styles.saveButtonDisabled, pressed && canSave && styles.pressed]}
-          >
-            <Text style={styles.saveButtonText}>{busy ? t("Saving…") : isEditing ? t("Save changes") : t("Save and use preset")}</Text>
-          </Pressable>
+            <DraftField
+              label={t("JOB / PRESET NAME")}
+              onChangeText={(value) => field("name", value)}
+              placeholder={t("Hospital Project")}
+              doneLabel={t("Finish entering preset name")}
+              value={draft.name}
+            />
+            <DraftField label={t("PANEL ID (OPTIONAL)")} onChangeText={(value) => field("panelLabel", value)}
+              placeholder={t("Panel L2 • Second floor")} doneLabel={t("Finish entering panel ID")} value={draft.panelLabel} />
+            {tooLong && (
+              <Text accessibilityRole="alert" style={styles.colorValidationError}>
+                {t("Shorten the name or panel ID to {{limit}} characters or fewer.", { limit: MAX_SAVED_FIELD_CHARS })}
+              </Text>
+            )}
+
+            <ChoiceSection
+              label={t("PANEL TYPE")}
+              onSelect={(value) => setPanelType(value as PanelType)}
+              options={[
+                { label: "Three-phase", value: "three-phase" },
+                { label: "Single-phase", value: "single-phase" },
+              ]}
+              value={draft.panelType}
+            />
+
+            <ChoiceSection
+              label={t("VOLTAGE SYSTEM")}
+              onSelect={(value) => field("voltageSystem", value)}
+              options={VOLTAGE_OPTIONS[draft.panelType].map((value) => ({ label: value, value }))}
+              value={draft.voltageSystem}
+            />
+            {unsupported && (
+              <Text accessibilityRole="alert" style={styles.colorValidationError}>
+                {t("Choose a supported voltage and conductor colors before saving.")}
+              </Text>
+            )}
+
+            <Text style={styles.colorSectionLabel}>{t("CONDUCTOR COLORS")}</Text>
+            <Text style={styles.colorSectionHelp}>
+              {t("Use the visible phase identifiers for this job. Each phase or leg needs a different selection.")}</Text>
+            <View style={styles.colorFields}>
+              <ColorChoiceRow label={phaseLabels[0]} onSelect={(value) => field("phase1", value)} options={PHASE_COLOR_OPTIONS} unavailableOptions={selectedPhaseColors.slice(1)} value={draft.phase1} />
+              <ColorChoiceRow label={phaseLabels[1]} onSelect={(value) => field("phase2", value)} options={PHASE_COLOR_OPTIONS} unavailableOptions={[draft.phase1, ...(draft.panelType === "three-phase" ? [draft.phase3] : [])]} value={draft.phase2} />
+              {draft.panelType === "three-phase" && (
+                <ColorChoiceRow label={phaseLabels[2]} onSelect={(value) => field("phase3", value)} options={PHASE_COLOR_OPTIONS} unavailableOptions={[draft.phase1, draft.phase2]} value={draft.phase3} />
+              )}
+              <ColorChoiceRow label={t("NEUTRAL")} onSelect={(value) => field("neutral", value)} options={NEUTRAL_COLOR_OPTIONS} value={draft.neutral} />
+              <ColorChoiceRow label={t("GROUND")} onSelect={(value) => field("ground", value)} options={GROUND_COLOR_OPTIONS} value={draft.ground} />
+            </View>
+
+            {hasDuplicatePhaseColors && (
+              <Text accessibilityRole="alert" style={styles.colorValidationError}>
+                {t("Choose a different identifier for each phase or leg before saving.")}</Text>
+            )}
+
+            <View style={styles.presetSummary}>
+              <Text style={styles.presetSummaryLabel}>{t("PRESET SUMMARY")}</Text>
+              <Text style={styles.presetSummaryName}>{shortPanelText(draft.name.trim()) || t("Unnamed preset")}</Text>
+              {draft.panelLabel.trim() ? <Text style={styles.presetSummaryMeta}>{shortPanelText(draft.panelLabel.trim())}</Text> : null}
+              <Text style={styles.presetSummaryMeta}>{shortPanelText(draft.voltageSystem)} • {draft.panelType === "three-phase" ? t("Three-phase") : t("Single-phase")}</Text>
+              <View style={styles.presetSummaryColors}>
+                {selectedPhaseColors.map((color, index) => (
+                  <View key={phaseLabels[index]} style={styles.presetSummaryColor}>
+                    {PHASE_COLOR_OPTIONS.includes(color) && <View style={[styles.summaryDot, { backgroundColor: makeConductorColor(color).hex }]} />}
+                    <Text style={styles.presetSummaryColorText}>{t(phaseLabels[index])} {shortPanelText(panelColorLabel(color, t))}</Text>
+                  </View>
+                ))}
+              </View>
+              <Text style={styles.presetSummarySupport}>{t("Neutral")} {shortPanelText(panelColorLabel(draft.neutral, t))} {t("• Ground")} {shortPanelText(panelColorLabel(draft.ground, t))}</Text>
+              <Text style={styles.presetSummarySupport}>{t("Standard paired rows: 1/2, 3/4, 5/6. Voltage is a label, not a different numbering layout.")}</Text>
+            </View>
+            <Text style={styles.deviceNote}>{t("For standard paired-row panels only. Other numbering, tandem labels, and high-leg arrangements are not verified by this tool. Saved on this device only.")}</Text>
+
+            {status}
+            <Pressable
+              accessibilityRole="button"
+              disabled={!canSave}
+              onPress={onSave}
+              style={({ pressed }) => [styles.saveButton, !canSave && styles.saveButtonDisabled, pressed && canSave && styles.pressed]}
+            >
+              <Text style={styles.saveButtonText}>{busy ? t("Saving…") : isEditing ? t("Save changes") : t("Save and use preset")}</Text>
+            </Pressable>
           </View>
         </ScrollView>
       </SafeAreaView>
@@ -1238,6 +1420,8 @@ function ChoiceSection({ label, onSelect, options, value }: {
             <Pressable
               accessibilityLabel={`${label}: ${t(option.label)}`}
               accessibilityRole="button"
+              accessibilityState={{ selected: isSelected }}
+              aria-pressed={isSelected}
               key={option.value}
               onPress={() => onSelect(option.value)}
               style={({ pressed }) => [styles.choiceChip, isSelected && styles.choiceChipSelected, pressed && styles.pressed]}
@@ -1266,7 +1450,7 @@ function ColorChoiceRow({ label, onSelect, options, unavailableOptions = [], val
     <View style={styles.colorChoiceSection}>
       <View style={styles.colorChoiceHeader}>
         <Text style={styles.fieldLabel}>{t(label)}</Text>
-        <Text style={styles.colorChoiceValue}>{panelColorLabel(value, t)}</Text>
+        <Text style={styles.colorChoiceValue}>{shortPanelText(panelColorLabel(value, t))}</Text>
       </View>
       <ScrollView contentContainerStyle={styles.colorChipRow} horizontal showsHorizontalScrollIndicator={false}>
         {options.map((option) => {
@@ -1278,6 +1462,7 @@ function ColorChoiceRow({ label, onSelect, options, unavailableOptions = [], val
               accessibilityLabel={`${t(label)}: ${t(option)}`}
               accessibilityRole="button"
               accessibilityState={{ disabled: isUnavailable, selected: isSelected }}
+              aria-pressed={isSelected}
               disabled={isUnavailable}
               key={option}
               onPress={() => onSelect(option)}
@@ -1323,26 +1508,24 @@ function ManagePresetsModal({ busy, status, isOpen, onClose, onDelete, onEdit, s
           {status}
           <Text style={styles.manageIntro}>{t("Saved on this device only. Edit a panel setup or remove one you no longer need.")}</Text>
           {schemes.length === 0 ? <Text style={styles.manageIntro}>{t("No saved presets. Your common color options are always available.")}</Text> : null}
-          {schemes.map((scheme) => (
-            <View key={scheme.id} style={styles.managePresetCard}>
-              <View style={styles.managePresetInfo}>
-                <PhaseSwatches scheme={scheme} />
-                <View style={styles.optionCopy}>
-                  <Text style={styles.optionTitle}>{scheme.name}</Text>
-                  {scheme.panelLabel ? <Text style={styles.optionDescription}>{scheme.panelLabel}</Text> : null}
-                  <Text style={styles.optionDescription}>{scheme.voltageSystem} • {t(scheme.configurationLabel)}</Text>
+          {schemes.map((scheme) => {
+            const details = describePanel(scheme, t);
+            return (
+              <View key={scheme.id} style={styles.managePresetCard}>
+                <View style={styles.managePresetInfo}>
+                  <SavedPanelInfo scheme={scheme} details={details} />
+                </View>
+                <View style={styles.manageActions}>
+                  <Pressable disabled={busy} accessibilityLabel={t("Edit {{name}}", { name: details.label })} accessibilityRole="button" onPress={() => onEdit(scheme)} style={({ pressed }) => [styles.editPresetButton, pressed && styles.pressed]}>
+                    <Text style={styles.editPresetButtonText}>{t("Edit")}</Text>
+                  </Pressable>
+                  <Pressable disabled={busy} accessibilityLabel={t("Delete {{name}}", { name: details.label })} accessibilityRole="button" onPress={() => onDelete(scheme)} style={({ pressed }) => [styles.deletePresetButton, pressed && styles.pressed]}>
+                    <Text style={styles.deletePresetButtonText}>{t("Delete")}</Text>
+                  </Pressable>
                 </View>
               </View>
-              <View style={styles.manageActions}>
-                <Pressable disabled={busy} accessibilityLabel={t("Edit {{name}}", { name: scheme.name })} accessibilityRole="button" onPress={() => onEdit(scheme)} style={({ pressed }) => [styles.editPresetButton, pressed && styles.pressed]}>
-                  <Text style={styles.editPresetButtonText}>{t("Edit")}</Text>
-                </Pressable>
-                <Pressable disabled={busy} accessibilityLabel={t("Delete {{name}}", { name: scheme.name })} accessibilityRole="button" onPress={() => onDelete(scheme)} style={({ pressed }) => [styles.deletePresetButton, pressed && styles.pressed]}>
-                  <Text style={styles.deletePresetButtonText}>{t("Delete")}</Text>
-                </Pressable>
-              </View>
-            </View>
-          ))}
+            );
+          })}
         </ScrollView>
       </SafeAreaView>
       </SafeAreaProvider>
@@ -1359,15 +1542,21 @@ function DeletePresetModal({ busy, status, onCancel, onConfirm, scheme }: {
 }) {
   const styles = useStyles();
   const { t } = useI18n();
+  if (!scheme) return null;
+  const { name, panelId, voltage, colors } = describePanel(scheme, t);
 
   return (
-    <Modal animationType="fade" onRequestClose={onCancel} transparent visible={!!scheme}>
+    <Modal animationType="fade" onRequestClose={onCancel} transparent visible>
       <View style={styles.confirmBackdrop}>
         <View style={styles.confirmCard}>
-          <Text style={styles.confirmEyebrow}>{t("DELETE PRESET")}</Text>
-          <Text style={styles.confirmTitle}>{t("Delete “{{name}}”?", { name: scheme?.name ?? "" })}</Text>
-          <Text style={styles.confirmText}>{t("This removes the saved setup from this device. Undo will be available until the next deletion or until you leave Panel Colors.")}</Text>
-          {status}
+          <ScrollView style={styles.confirmContent}>
+            <Text style={styles.confirmEyebrow}>{t("DELETE PRESET")}</Text>
+            <Text style={styles.confirmTitle}>{t("Delete “{{name}}”?", { name })}</Text>
+            {!!panelId && <Text style={styles.panelId}>{panelId}</Text>}
+            <Text style={styles.confirmText}>{voltage} • {colors}</Text>
+            <Text style={styles.confirmText}>{t("This removes the saved setup from this device. Undo will be available until the next deletion or until you leave Panel Colors.")}</Text>
+            {status}
+          </ScrollView>
           <View style={styles.confirmActions}>
             <Pressable disabled={busy} accessibilityRole="button" onPress={onCancel} style={styles.confirmCancelButton}>
               <Text style={styles.confirmCancelText}>{t("Keep it")}</Text>
@@ -1386,13 +1575,13 @@ function DraftField({
   label,
   onChangeText,
   placeholder,
-  showDone = false,
+  doneLabel,
   value,
 }: {
   label: string;
   onChangeText: (value: string) => void;
   placeholder?: string;
-  showDone?: boolean;
+  doneLabel: string;
   value: string;
 }) {
   const styles = useStyles();
@@ -1405,9 +1594,9 @@ function DraftField({
     <View style={styles.field}>
       <View style={styles.fieldLabelRow}>
         <Text style={styles.fieldLabel}>{label}</Text>
-        {showDone && hasValue && (
+        {hasValue && (
           <Pressable
-            accessibilityLabel={t("Finish entering preset name")}
+            accessibilityLabel={doneLabel}
             accessibilityRole="button"
             onPress={() => Keyboard.dismiss()}
             style={({ pressed }) => [styles.fieldDoneButton, pressed && styles.pressed]}

@@ -7,6 +7,7 @@ export const NEARBY_GAP = Space.xs;
 export const useStyles = defineStyles(({ colors: Colors }) => ({
   contentStack: { gap: Space.xs },
   spaciousStack: { gap: Space.sm },
+  shortStack: { gap: 5 },
   editorFields: { gap: Space.md },
   resultAction: { minWidth: 60, minHeight: Layout.touchTarget, justifyContent: "center", alignItems: "center", paddingHorizontal: 10 },
   copyAction: {
@@ -90,12 +91,15 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
     gap: Space.md,
     flexDirection: "row",
   },
-  narrowResult: { gap: Space.xs },
-  narrowResultText: { fontSize: FontSize.body },
+  narrowResult: { gap: 6 },
+  wrappedResult: { flexWrap: "wrap" },
+  copyRow: { width: "100%", maxWidth: "100%", flexDirection: "row", gap: Space.sm },
+  narrowResultBody: { paddingLeft: 6 },
+  narrowResultText: { fontSize: 15 },
   circuitLine: {
     alignItems: "flex-start",
     justifyContent: "center",
-    width: "33%",
+    width: "32%",
   },
   circuitLabel: {
     color: Colors.textMuted,
@@ -112,7 +116,10 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
     maxWidth: "100%",
   },
   compactNumber: { fontSize: 44 },
-  longNumber: { fontSize: FontSize.heading, letterSpacing: -0.7 },
+  threeDigits: { fontSize: 34, letterSpacing: -0.8 },
+  longNumber: { fontSize: 26, letterSpacing: -0.7 },
+  overflowNumber: { fontSize: 20, letterSpacing: -0.4, color: Colors.error },
+  expectedLabel: { color: Colors.textMuted, fontSize: FontSize.caption },
   emptyNumber: { color: Colors.textMuted },
   resultBody: {
     flex: 1, minWidth: 0, gap: Space.xxs, justifyContent: "center",
@@ -170,7 +177,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
   nearbyCircuit: { color: Colors.text, fontSize: FontSize.body, fontVariant: ["tabular-nums"], fontWeight: "700", flexShrink: 1 },
   nearbyCircuitSelected: { color: Colors.primary },
   nearbyDot: { borderColor: Colors.borderStrong, borderRadius: 6, borderWidth: 1, height: 11, width: 11 },
-  nearbyColor: { color: Colors.textMuted, fontSize: FontSize.caption, fontWeight: "500", maxWidth: "100%" },
+  nearbyColor: { color: Colors.textMuted, fontSize: FontSize.caption, fontWeight: "500", maxWidth: "100%", textAlign: "center" },
   patternItem: { flex: 1 },
   patternPhase: { color: Colors.text, fontSize: FontSize.label, flexShrink: 1 },
   patternColor: { color: Colors.text, fontSize: 15, fontWeight: "600" },
@@ -193,6 +200,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
   keyUtilityText: { color: Colors.primary, fontSize: FontSize.section },
   keyEnter: {
     alignItems: "center",
+    minHeight: Layout.touchTarget,
     backgroundColor: Colors.action,
     borderRadius: Radius.card,
     justifyContent: "center",
@@ -317,6 +325,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
   savedHeader: {
     alignItems: "flex-end",
     flexDirection: "row",
+    flexWrap: "wrap",
     justifyContent: "space-between",
   },
 
@@ -433,7 +442,11 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
 
   optionCopy: {
     flex: 1,
+    minWidth: 0,
   },
+
+  panelId: { color: Colors.primary, fontSize: FontSize.label, fontWeight: "600" },
+  reviewLabel: { color: Colors.error, fontSize: FontSize.label, fontWeight: "600", marginTop: 3 },
 
   optionTitle: {
     color: Colors.text,
@@ -509,6 +522,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
 
   editorHeader: {
     alignItems: "center",
+    gap: Space.xs,
     alignSelf: "center",
     borderBottomColor: Colors.border,
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -541,6 +555,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
 
   editorTitle: {
     color: Colors.text,
+    textAlign: "right",
     fontSize: FontSize.section,
     fontWeight: "500",
   },
@@ -582,6 +597,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
   fieldLabelRow: {
     alignItems: "center",
     flexDirection: "row",
+    flexWrap: "wrap",
     justifyContent: "space-between",
     minHeight: 25,
   },
@@ -671,6 +687,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
 
   choiceChip: {
     alignItems: "center",
+    maxWidth: "100%",
     backgroundColor: Colors.surface2,
     borderColor: Colors.border,
     borderRadius: Radius.control,
@@ -688,6 +705,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
 
   choiceChipText: {
     color: Colors.textMuted,
+    flexShrink: 1,
     fontSize: FontSize.caption,
     fontWeight: "500",
   },
@@ -720,6 +738,8 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
 
   colorChoiceValue: {
     color: Colors.text,
+    flexShrink: 1,
+    textAlign: "right",
     fontSize: FontSize.caption,
     fontWeight: "500",
   },
@@ -817,6 +837,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
 
   presetSummaryColor: {
     alignItems: "center",
+    maxWidth: "100%",
     flexDirection: "row",
     gap: 5,
   },
@@ -831,6 +852,7 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
 
   presetSummaryColorText: {
     color: Colors.text,
+    flexShrink: 1,
     fontSize: FontSize.caption,
     fontWeight: "500",
   },
@@ -948,11 +970,13 @@ export const useStyles = defineStyles(({ colors: Colors }) => ({
     borderColor: Colors.borderStrong,
     borderRadius: Radius.large,
     borderWidth: 1,
+    maxHeight: "95%",
     maxWidth: 390,
     padding: 18,
     width: "100%",
-
   },
+
+  confirmContent: { flexGrow: 0, flexShrink: 1 },
 
   confirmEyebrow: {
     color: Colors.error,

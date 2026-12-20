@@ -9,17 +9,24 @@ import { LEARN_PRACTICE_LESSONS } from "../../utils/learnPractice/lessons";
 import { LEARN_PRACTICE_QUESTIONS } from "../../utils/learnPractice/questions";
 import { quizHistoryPage, savedQuestions } from "../../utils/learnPractice/quizHistory";
 import { useDailyQuiz } from "./DailyQuizProvider";
+import { useStyles } from "./styles";
 
 const copy = {
   en: {
     title: "Quiz history", topic: "Saved quizzes", expand: "View all", collapse: "Show less",
     newer: "Newer", older: "Older", resume: "Resume quiz", review: "Review answers",
     unavailable: "Questions unavailable", hint: "Opening a saved quiz keeps your daily allowance.",
+    loading: "Loading saved quizzes…", retry: "Retry saved quizzes",
+    loadError: "Couldn’t load quiz history. Your saved quizzes have not been cleared.",
+    saveError: "Couldn’t confirm your last save. Reload your saved progress and check your answer.",
   },
   es: {
     title: "Historial", topic: "Cuestionarios guardados", expand: "Ver todo", collapse: "Ver menos",
     newer: "Recientes", older: "Anteriores", resume: "Continuar cuestionario", review: "Revisar respuestas",
     unavailable: "Preguntas no disponibles", hint: "Continuar o revisar no usa tu cuestionario del día.",
+    loading: "Cargando cuestionarios guardados…", retry: "Volver a cargar cuestionarios",
+    loadError: "No se pudo cargar el historial. No se han borrado tus cuestionarios guardados.",
+    saveError: "No se pudo confirmar el último guardado. Vuelve a cargar tu avance y revisa tu respuesta.",
   },
 };
 
@@ -28,6 +35,21 @@ type Props = {
   excludeId?: string;
   onOpen: (saved: QuizAttempt) => void;
 };
+
+/** The hub and active sessions must both offer recovery without spending a new set. */
+export function QuizStorageNotice() {
+  const { language } = useI18n();
+  const daily = useDailyQuiz();
+  const styles = useStyles();
+  const labels = copy[language];
+  return <View style={[styles.card, styles.review]}>
+    <Text accessibilityRole="alert" style={styles.body}>{daily.error === "save" ? labels.saveError : labels.loadError}</Text>
+    <FeedbackPressable accessibilityRole="button" disabled={daily.loading || daily.saving}
+      onPress={() => { void daily.retry(); }} style={styles.secondaryAction}>
+      <Text style={styles.secondaryLabel}>{daily.loading ? labels.loading : labels.retry}</Text>
+    </FeedbackPressable>
+  </View>;
+}
 
 /** Selecting a row only opens its existing ID. No new reservation, upgrade or write. */
 export function QuizHistory({ lessonId, excludeId, onOpen }: Props) {
@@ -39,6 +61,7 @@ export function QuizHistory({ lessonId, excludeId, onOpen }: Props) {
   const [expanded, setExpanded] = useState(false);
   const [page, setPage] = useState(0);
   const history = quizHistoryPage(daily.attempts, page, lessonId, excludeId);
+  if (daily.error) return lessonId ? null : <QuizStorageNotice />;
   if (!daily.ready || !history.featured) return null;
   const rows = expanded ? history.entries : [history.featured];
   const heading = lessonId ? labels.topic : labels.title;
@@ -48,7 +71,7 @@ export function QuizHistory({ lessonId, excludeId, onOpen }: Props) {
       <View style={styles.header}>
         <Text accessibilityRole="header" style={styles.title}>{heading}</Text>
         {history.total > 1 ? (
-          <FeedbackPressable accessibilityRole="button" accessibilityState={{ expanded }}
+          <FeedbackPressable accessibilityRole="button" accessibilityState={{ expanded }} aria-expanded={expanded}
             accessibilityLabel={`${heading}, ${expanded ? labels.collapse : labels.expand} (${history.total})`}
             onPress={() => { setPage(0); setExpanded(!expanded); }} style={styles.toggle}>
             <Text style={styles.link}>{expanded ? labels.collapse : `${labels.expand} (${history.total})`}</Text>

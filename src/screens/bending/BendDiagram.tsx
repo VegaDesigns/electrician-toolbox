@@ -14,7 +14,7 @@ import Svg, {
   G,
   Rect,
 } from "react-native-svg";
-import { Result, Precision, inches } from "../../utils/bending/bending";
+import { Result, Precision, inches, tapeText } from "../../utils/bending/bending";
 import { OtherBend } from "../../utils/bending/presentation";
 
 // Every SVG label is one string: mixed text children overlap on native iOS.
@@ -198,11 +198,11 @@ export function BendDiagram({
   const { theme: { colors: Colors } } = useAppTheme();
 
   const guideLabel = selectedGuideLabel ?? (finished ? "Check" : undefined);
-  const f = (n: number) => inches(n, p);
+  const value = tapeText(r.value, r.tape.value, p);
   const color = (i: number) =>
     !focusMarks || focusMarks.includes(i) ? Colors.primary : Colors.borderStrong;
   const motion = useGuideMotion([
-    ...r.marks.map((_, i) => formed ? Number(formed.includes(i)) : Number(finished)),
+    ...r.tape.marks.map((_, i) => formed ? Number(formed.includes(i)) : Number(finished)),
     Number(flip),
   ]);
   let drawing: React.ReactNode;
@@ -211,7 +211,8 @@ export function BendDiagram({
     const last = points[points.length - 1];
     drawing = <>
       <Pipe d={rounded(points)} ends={[{ x: 70, y: 85, vertical: true }, { x: last[0], y: last[1], rotation: -angle * 180 / Math.PI }]} />
-      <Dim x1={60} x2={250} y={62} label={f(r.span)} />
+      {/* Measure to the star on straight pipe and the outside of the second leg once bent. */}
+      <Dim x1={60} x2={250 + 10 * Math.sin(angle)} y={62} label={value} />
       <Label x={200} y={28} width={340}>{t("FROM THE OUTSIDE BACK OF THE FIRST 90")}</Label>
       <Line x1={250} x2={250} y1={176} y2={201} stroke={Colors.primary} strokeWidth={3} />
       <Label x={250} y={226} color={Colors.primary}>{t(motion[0] < 0.01 ? "★ Star mark" : `${Number((motion[0] * 90).toFixed(1))}° · Star`)}</Label>
@@ -221,11 +222,13 @@ export function BendDiagram({
     const { points: pts, headings } = guideGeometry(bend, r.angle, motion, motion[r.marks.length]);
     const first = pts[0], last = pts[pts.length - 1];
     const selected = focusMarks?.[0];
+    const originalView = selectedGuideLabel === "Check" && (bend === "rolling" || bend === "box" || bend === "offset");
     const labelXs = r.marks.map((_, i) => 55 + i * 290 / (r.marks.length - 1));
     drawing = <>
       <Label x={200} y={30} color={Colors.primary} width={340}>
         {t(guideLabel === "Flip" ? "ROTATE CONDUIT 180°" : selected !== undefined ?
-          `Mark ${selected + 1} · ${guideLabel} · ${r.marks[selected].angle}°` : "CHECK HEIGHT & PARALLEL LEGS")}
+          `Mark ${selected + 1} · ${guideLabel} · ${r.marks[selected].angle}°` :
+          originalView ? "Original view · Both bends complete" : "CHECK HEIGHT & PARALLEL LEGS")}
       </Label>
       <Pipe d={rounded(pts)} ends={[
         { x: first[0], y: first[1], rotation: headings[0] * 180 / Math.PI * Math.cos(Math.PI * motion[r.marks.length]) },
@@ -239,7 +242,8 @@ export function BendDiagram({
         </Label>}
       </G>)}
       {guideLabel === "Flip" && <Label x={200} y={270} color={Colors.primary} width={340}>{t("↻ 180° · Keep both bends in one plane")}</Label>}
-      {guideLabel === "Check" && <Label x={200} y={282} color={Colors.primary} width={330}>{t(bend === "rolling" ? `Rise ${f(r.height)} · Sideways ${f(r.roll)}` : `Finished height ${f(r.height)}`)}</Label>}
+      {flip && guideLabel === "Bend 2" && <Label x={200} y={270} color={Colors.primary} width={340}>{t("View rotated 180° · Same bending plane")}</Label>}
+      {guideLabel === "Check" && <Label x={200} y={282} color={Colors.primary} width={330}>{t(bend === "rolling" ? `Rise ${r.heightText} · Sideways ${r.rollText}` : `Finished height ${r.heightText}`)}</Label>}
     </>;
   } else if (!finished) {
     const straight = guideGeometry(bend, r.angle, r.marks.map(() => 0)).points;
@@ -298,13 +302,13 @@ export function BendDiagram({
             </Label>
           </G>
         ))}
-        {r.gaps.map((gap, i) => (
+        {r.tape.gaps.map((gap, i) => (
           <Dim
             key={i}
             x1={labelXs[i]}
             x2={labelXs[i + 1]}
             y={r.marks.length === 4 && i === 1 ? 60 : 98}
-            label={f(gap)}
+            label={inches(gap, p)}
           />
         ))}
       </>
@@ -320,9 +324,14 @@ export function BendDiagram({
         ": " +
         t(r.label) +
         " " +
-        f(r.value) +
+        value +
         ". " +
-        r.marks.map((m, i) => t("Mark " + (i + 1)) + (m.label === "Mark " + (i + 1) ? "" : ", " + t(m.label)) + ", " + t(m.angle + " degrees")).join(". ")
+        r.tape.marks.map((m, i) => [
+          t("Mark " + (i + 1)),
+          m.label !== "Mark " + (i + 1) ? t(m.label) : "",
+          !r.relative ? tapeText(r.marks[i].at, m.at, p) : "",
+          t(m.angle + " degrees"),
+        ].filter(Boolean).join(", ")).join(". ")
       }
     >
       <Defs>

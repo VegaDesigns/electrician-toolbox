@@ -8,7 +8,7 @@ import { useStoredValue } from "../../hooks/useStoredValue";
 import { workpadPreferences } from "../../state/preferenceStores";
 import { StorageStatus } from "../../components/StorageStatus";
 import { BackButton } from "../../components/BackButton";
-import * as Clipboard from "expo-clipboard";
+import { copyText } from "../../utils/copyText";
 import * as Haptics from "expo-haptics";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, TextInput, useWindowDimensions } from "react-native";
@@ -165,6 +165,7 @@ export default function WorkpadScreen() {
     persisted: boolean;
   } | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyRequest = useRef<symbol | null>(null);
 
   const availableHeight = height - insets.top - insets.bottom;
   const isCompact = availableHeight < 740;
@@ -245,9 +246,10 @@ export default function WorkpadScreen() {
 
   useEffect(() => {
     return () => {
+      copyRequest.current = null;
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
-  }, []);
+  }, [primary, hasResult]);
 
   useEffect(() => {
     if (!hasResult || !result || !state.lastExpression.trim()) return;
@@ -480,21 +482,25 @@ export default function WorkpadScreen() {
   }
 
   function onCopyPrimary() {
-    Clipboard.setStringAsync(primary)
-      .then(() => {
+    const request = Symbol();
+    copyRequest.current = request;
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyText(primary)
+      .then(copied => {
+        if (request !== copyRequest.current) return;
+        if (!copied) { setCopyLabel("Copy failed"); return; }
         setCopyLabel("Copied");
         Haptics.notificationAsync(
           Haptics.NotificationFeedbackType.Success,
         ).catch(() => {});
 
-        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
         copyTimerRef.current = setTimeout(
           () => setCopyLabel("Copy answer"),
           1600,
         );
       })
       .catch(() => {
-        setCopyLabel("Copy failed");
+        if (request === copyRequest.current) setCopyLabel("Copy failed");
       });
   }
 

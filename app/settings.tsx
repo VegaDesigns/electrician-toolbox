@@ -1,6 +1,7 @@
 import { useI18n } from "../src/i18n";
 import { ScreenHeader, ScreenTitle } from "../src/components/ScreenHeader";
 import { AppIcon } from "../src/components/AppIcon";
+import { AppearanceNotice } from "../src/components/AppearanceNotice";
 import { IconButton } from "../src/components/IconButton";
 import { router } from "expo-router";
 import { getAppReportInfo } from "../src/utils/support/appInfo";
@@ -19,7 +20,7 @@ const modes: { id: AppearanceMode; label: string }[] = [
 export default function SettingsScreen() {
   const { t, preference, setLanguage } = useI18n();
   const s = useStyles();
-  const { preferences, theme, setAppearance, error, retrySave, loadFailed } = useAppTheme();
+  const { preferences, theme, setAppearance, readOnly } = useAppTheme();
   const appInfo = getAppReportInfo();
   return <SafeAreaView style={s.safe}>
     <ScreenHeader>
@@ -27,14 +28,15 @@ export default function SettingsScreen() {
       <ScreenTitle>{t("Settings")}</ScreenTitle>
     </ScreenHeader>
     <ScrollView contentContainerStyle={s.container}>
-      {error ? <View accessibilityRole="alert" style={s.error}><Text style={s.errorText}>{t(error)}</Text><Pressable accessibilityRole="button" onPress={retrySave} style={s.retry}><Text style={s.errorText}>{t(loadFailed ? "Retry loading" : "Save again")}</Text></Pressable></View> : null}
+      <AppearanceNotice />
       <Text accessibilityRole="header" style={s.section}>{t("Appearance")}</Text>
       <View style={s.modes}>
         {(["dark", "light"] as const).map(mode => {
           const palette = themeCatalog.signature[mode];
           const selected = preferences.themeId === "signature" && preferences.mode === mode;
           const label = t(mode === "dark" ? "Graphite" : "Porcelain");
-          return <Pressable key={mode} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }}
+          return <Pressable key={mode} accessibilityRole="button" accessibilityLabel={label} aria-pressed={selected}
+            disabled={readOnly} accessibilityState={{ selected, disabled: readOnly }}
             onPress={() => setAppearance({ mode, themeId: "signature" })}
             style={[s.finish, { backgroundColor: palette.bg, borderColor: selected ? theme.colors.primary : theme.colors.border }]}>
             <View style={s.finishHeading}><View style={[s.sample, { backgroundColor: palette.action }]} />
@@ -44,14 +46,23 @@ export default function SettingsScreen() {
         })}
       </View>
       <View accessibilityRole="radiogroup" accessibilityLabel={t("Appearance mode")} style={s.modes}>
-        {modes.map(mode => <Pressable key={mode.id} accessibilityRole="radio" aria-checked={preferences.mode === mode.id} accessibilityState={{ checked: preferences.mode === mode.id }} accessibilityLabel={t("{{mode}} appearance", { mode: t(mode.label) })} onPress={() => setAppearance({ mode: mode.id })} style={({ pressed }) => [s.mode, preferences.mode === mode.id && s.selected, pressed && s.pressed]}><Text style={[s.body, s.centered, preferences.mode === mode.id && s.selectedText]}>{t(mode.label)}</Text></Pressable>)}
+        {modes.map(mode => {
+          const checked = preferences.mode === mode.id;
+          return <Pressable key={mode.id} accessibilityRole="radio" aria-checked={checked}
+            disabled={readOnly} accessibilityState={{ checked, disabled: readOnly }}
+            accessibilityLabel={t("{{mode}} appearance", { mode: t(mode.label) })} onPress={() => setAppearance({ mode: mode.id })}
+            style={({ pressed }) => [s.mode, checked && s.selected, pressed && s.pressed]}>
+            <Text style={[s.body, s.centered, checked && s.selectedText]}>{t(mode.label)}</Text>
+          </Pressable>;
+        })}
       </View>
       <Text style={s.description}>{preferences.mode === "system" ? t("Follows your device’s light or dark appearance.") : t("{{mode}} appearance stays on until you change it.", { mode: t(preferences.mode === "dark" ? "Dark" : "Light") })}</Text>
       <Text accessibilityRole="header" style={s.section}>{t("Start screen")}</Text>
       <View accessibilityRole="radiogroup" accessibilityLabel={t("Start screen")} style={s.modes}>
         {(["favorites", "all"] as const).map(page => {
           const checked = (preferences.startScreen ?? "favorites") === page;
-          return <Pressable key={page} accessibilityRole="radio" aria-checked={checked} accessibilityState={{ checked }}
+          return <Pressable key={page} accessibilityRole="radio" aria-checked={checked}
+            disabled={readOnly} accessibilityState={{ checked, disabled: readOnly }}
             onPress={() => setAppearance({ startScreen: page })} style={[s.mode, checked && s.selected]}>
             <Text style={[s.body, s.centered, checked && s.selectedText]}>{t(page === "all" ? "All tools" : "Favorites")}</Text>
           </Pressable>;
@@ -59,7 +70,12 @@ export default function SettingsScreen() {
       </View>
       <Text style={s.label}>{t("LANGUAGE")}</Text>
       <View accessibilityRole="radiogroup" accessibilityLabel={t("App language")} style={s.modes}>
-        {([['system', t('Automatic')], ['en', 'English'], ['es', 'Español']] as const).map(([id, label]) => <Pressable key={id} accessibilityRole="radio" aria-checked={preference === id} accessibilityState={{ checked: preference === id }} onPress={() => setLanguage(id)} style={[s.mode, preference === id && s.selected]}><Text style={[s.body, s.centered, preference === id && s.selectedText]}>{label}</Text></Pressable>)}
+        {([['system', t('Automatic')], ['en', 'English'], ['es', 'Español']] as const).map(([id, label]) =>
+          <Pressable key={id} accessibilityRole="radio" aria-checked={preference === id}
+            disabled={readOnly} accessibilityState={{ checked: preference === id, disabled: readOnly }}
+            onPress={() => setLanguage(id)} style={[s.mode, preference === id && s.selected]}>
+            <Text style={[s.body, s.centered, preference === id && s.selectedText]}>{label}</Text>
+          </Pressable>)}
       </View>
       <Text style={s.description}>{t("Follows your phone’s supported language. You can choose a different language here.")}</Text>
       <Text style={s.themeDescription}>{t("Language changes labels, not units, electrical rules, or your own notes.")}</Text>
@@ -75,9 +91,12 @@ export default function SettingsScreen() {
           {collection.themes.map(id => {
           const colors = themeCatalog[id][theme.mode];
           const selected = preferences.themeId === id;
-          return <Pressable key={id} accessibilityRole="radio" accessibilityLabel={t("{{name}} theme", { name: t(themeNames[id]) })} aria-checked={selected} accessibilityState={{ checked: selected }} onPress={() => setAppearance({ themeId: id })} style={({ pressed }) => [s.theme, selected && s.selected, pressed && s.pressed]}>
+          const name = t(id === "graphite" ? "Graphite Classic" : themeNames[id]);
+          return <Pressable key={id} accessibilityRole="radio" accessibilityLabel={t("{{name}} theme", { name })}
+            aria-checked={selected} disabled={readOnly} accessibilityState={{ checked: selected, disabled: readOnly }}
+            onPress={() => setAppearance({ themeId: id })} style={({ pressed }) => [s.theme, selected && s.selected, pressed && s.pressed]}>
             <View accessible={false} accessibilityElementsHidden style={s.swatches}>{[colors.bg, colors.surface2, colors.action].map((color, i) => <View key={i} style={[s.swatch, { backgroundColor: color, borderColor: colors.border }]} />)}</View>
-            <View style={s.grow}><Text style={[s.body, selected && s.selectedText]}>{t(id === "graphite" ? "Graphite Classic" : themeNames[id])}</Text><Text style={s.themeDescription}>{t(themeDescriptions[id])}</Text></View>
+            <View style={s.grow}><Text style={[s.body, selected && s.selectedText]}>{name}</Text><Text style={s.themeDescription}>{t(themeDescriptions[id])}</Text></View>
             <Text style={s.check}>{selected ? "✓" : ""}</Text>
           </Pressable>;
           })}
@@ -92,7 +111,7 @@ const useStyles = defineStyles(({ colors: c }) => ({
   safe: { flex: 1, backgroundColor: c.bg },
   container: { width: "100%", maxWidth: Layout.contentWidth, alignSelf: "center", paddingHorizontal: Space.md, paddingTop: Space.sm, gap: Space.xs, paddingBottom: Space.xl },
   section: { color: c.text, fontFamily: Fonts.heading, fontSize: 22, fontWeight: "700", letterSpacing: -0.65, marginTop: 8, marginBottom: 4 },
-  finish: { flex: 1, minHeight: 88, padding: 14, gap: 12, borderRadius: Radius.card, borderWidth: 1.5 },
+  finish: { flexGrow: 1, maxWidth: "100%", minHeight: 88, padding: 14, gap: 12, borderRadius: Radius.card, borderWidth: 1.5 },
   finishHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   sample: { width: 34, height: 13, borderRadius: 6 },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: Space.sm },
@@ -104,8 +123,8 @@ const useStyles = defineStyles(({ colors: c }) => ({
   centered: { textAlign: "center", padding: 4 },
   close: { minWidth: Layout.touchTarget, minHeight: Layout.touchTarget, borderRadius: Radius.round, backgroundColor: c.surface2, justifyContent: "center", alignItems: "center" },
   closeText: { color: c.text, fontSize: FontSize.section },
-  modes: { flexDirection: "row", gap: Space.xs },
-  mode: { flex: 1, alignItems: "center", justifyContent: "center", minHeight: Layout.touchTarget, backgroundColor: c.surface, borderRadius: Radius.control, borderWidth: 1, borderColor: c.border },
+  modes: { flexDirection: "row", flexWrap: "wrap", gap: Space.xs },
+  mode: { flexGrow: 1, maxWidth: "100%", alignItems: "center", justifyContent: "center", minHeight: Layout.touchTarget, backgroundColor: c.surface, borderRadius: Radius.control, borderWidth: 1, borderColor: c.border },
   selected: { borderColor: c.primary, backgroundColor: c.primarySoft },
   selectedText: { color: c.primary },
   themes: { gap: Space.xs },
@@ -119,8 +138,5 @@ const useStyles = defineStyles(({ colors: c }) => ({
   check: { color: c.primary, width: 24, fontSize: FontSize.section },
   destination: { flexDirection: "row", alignItems: "center", gap: Space.sm, minHeight: Layout.touchTarget, padding: Space.md, backgroundColor: c.surface, borderRadius: Radius.card, borderColor: c.border, borderWidth: 1 },
   footer: { alignItems: "center", paddingTop: Space.lg, gap: Space.xxs },
-  error: { padding: Space.md, backgroundColor: c.errorSoft, borderRadius: Radius.card },
-  errorText: { color: c.error, fontSize: FontSize.label },
-  retry: { minHeight: Layout.touchTarget, justifyContent: "center" },
   pressed: { opacity: 0.75 },
 }));

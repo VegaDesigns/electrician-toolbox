@@ -13,8 +13,8 @@ import { FeedbackPressable as Pressable } from "../../components/FeedbackPressab
 import { BackButton } from "../../components/BackButton";
 import { useAppTheme } from "../../theme";
 import * as Haptics from "expo-haptics";
-import React, { useMemo, useRef, useState } from "react";
-import { Keyboard, Modal, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { AppState, Keyboard, Modal, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 
@@ -61,14 +61,22 @@ function pulse(style: "selection" | "success" | "error" = "selection") {
   }
 }
 
-function filterEntries(filter: CategoryFilter): TradeTalkEntry[] {
-  if (filter === "all") {
-    return [...TRADE_TALK_ENTRIES].sort((a, b) => a.term.localeCompare(b.term));
-  }
-  if (filter === "slang") {
-    return TRADE_TALK_ENTRIES.filter(({ kind }) => kind !== "formal");
-  }
-  return TRADE_TALK_ENTRIES.filter(({ category }) => category === filter);
+function useDailyEntry() {
+  const [entry, setEntry] = useState(() => getDailyTradeTalkEntry());
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    function refresh() {
+      clearTimeout(timer);
+      const now = new Date();
+      setEntry(getDailyTradeTalkEntry(now));
+      const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      timer = setTimeout(refresh, tomorrow.getTime() - now.getTime());
+    }
+    refresh();
+    const listener = AppState.addEventListener("change", state => { if (state === "active") refresh(); });
+    return () => { listener.remove(); clearTimeout(timer); };
+  }, []);
+  return entry;
 }
 
 export default function TradeTalkScreen() {
@@ -77,6 +85,7 @@ export default function TradeTalkScreen() {
   const { theme: { colors } } = useAppTheme();
   const { width, fontScale } = useWindowDimensions();
   const scroll = useRef<ScrollView>(null);
+  const filters = useRef<ScrollView>(null);
 
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<CategoryFilter>("all");
@@ -88,16 +97,19 @@ export default function TradeTalkScreen() {
   const [suggesting, setSuggesting] = useState(false);
   const [suggestedTerm, setSuggestedTerm] = useState("");
 
-  const dailyEntry = localizeTradeTalkEntry(getDailyTradeTalkEntry(), language);
-  const searchResults = useMemo(() => searchTradeTalk(query, { limit: 40 }), [query]);
+  const dailyEntry = localizeTradeTalkEntry(useDailyEntry(), language);
+  const isSearching = query.trim().length > 0;
+  const canSave = stored.ready && !stored.conflict;
   const browseEntries = useMemo(() => {
-    const entries = filter === "favorites"
-      ? TRADE_TALK_ENTRIES.filter(entry => favoriteIds.includes(entry.id))
-      : filterEntries(filter);
-    return language === "es"
-      ? [...entries].sort((left, right) => localizeTradeTalkEntry(left, language).term.localeCompare(localizeTradeTalkEntry(right, language).term, "es"))
-      : entries;
-  }, [filter, favoriteIds, language]);
+    const entries = (isSearching ? searchTradeTalk(query) : TRADE_TALK_ENTRIES).filter(entry => {
+      if (filter === "favorites") return favoriteIds.includes(entry.id);
+      if (filter === "slang") return entry.kind !== "formal";
+      return filter === "all" || entry.category === filter;
+    });
+    if (isSearching) return entries; // Keep the match ranking in both languages.
+    return entries.sort((left, right) =>
+      localizeTradeTalkEntry(left, language).term.localeCompare(localizeTradeTalkEntry(right, language).term, language));
+  }, [filter, favoriteIds, language, isSearching, query]);
   const favoriteEntries = favoriteIds
     .map(getTradeTalkEntry)
     .filter((entry): entry is TradeTalkEntry => !!entry);
@@ -105,7 +117,13 @@ export default function TradeTalkScreen() {
     .map(getTradeTalkEntry)
     .filter((entry): entry is TradeTalkEntry => !!entry)
     .slice(0, 4);
-  const isSearching = query.trim().length > 0;
+
+  function changeFilter(next: CategoryFilter) {
+    pulse();
+    setFilter(next);
+    scroll.current?.scrollTo({ y: 0, animated: false });
+    if (next === "all") filters.current?.scrollTo({ x: 0, animated: false });
+  }
 
   function changeQuery(text: string) {
     setQuery(text);
@@ -122,10 +140,13 @@ export default function TradeTalkScreen() {
     Keyboard.dismiss();
     pulse();
     setSelectedEntry(getTradeTalkEntry(entry.id) ?? entry);
-    setRecentIds((current) => addRecentTradeTalkEntry(current, entry.id));
+    if (canSave && recentIds[0] !== entry.id) {
+      setRecentIds((current) => addRecentTradeTalkEntry(current, entry.id));
+    }
   }
 
   function toggleFavorite(id: string) {
+    if (!canSave) return;
     pulse();
     setFavoriteIds((current) =>
       current.includes(id)
@@ -133,6 +154,18 @@ export default function TradeTalkScreen() {
         : [id, ...current],
     );
   }
+
+  const storageStatus = stored.conflict ? (
+    <View style={styles.conflict}>
+      <Text accessibilityRole="alert" style={styles.conflictMessage}>
+        {t("Saved terms changed. Reload to replace local changes, then try again.")}
+      </Text>
+      <Pressable accessibilityRole="button" style={styles.reloadButton} disabled={stored.loading}
+        onPress={() => { void tradeTalkPreferences.reloadLatest(); }}>
+        <Text style={styles.reloadLabel}>{t("Reload saved terms")}</Text>
+      </Pressable>
+    </View>
+  ) : <StorageStatus state={stored} onRetry={stored.retry} label={t("Trade Talk favorites")} />;
 
   return (
     <SafeAreaView edges={["top", "bottom"]} style={styles.safe}>
@@ -145,9 +178,9 @@ export default function TradeTalkScreen() {
         <ScreenTitle>{t("Trade Talk")}</ScreenTitle>
       </ScreenHeader>
 
-      <StorageStatus state={stored} onRetry={stored.retry} label={t("Trade Talk favorites")} />
-      {stored.ready && <TermSearch query={query} onChange={changeQuery} />}
-      {stored.ready && <ScrollView
+      {!selectedEntry && storageStatus}
+      <TermSearch query={query} onChange={changeQuery} />
+      <ScrollView
         ref={scroll}
         bounces={false}
         contentContainerStyle={styles.container}
@@ -164,30 +197,7 @@ export default function TradeTalkScreen() {
           <AppIcon name="right" color={colors.textMuted} size={18} />
         </Pressable>}
 
-        {isSearching ? (
-          <View>
-            <View style={styles.sectionRow}>
-              <Text style={styles.sectionTitle}>{searchResults.length ? t("Best matches") : (language === "es" ? "Todavía no está aquí" : "Not in here yet")}</Text>
-              <Text style={styles.resultCount}>{t("{{count}} FOUND", { count: searchResults.length })}</Text>
-            </View>
-            {searchResults.length ? (
-              <EntryList entries={searchResults} favoriteIds={favoriteIds} onOpen={openEntry} />
-            ) : (
-              <View style={styles.emptyCard}>
-                <View style={styles.emptyTopRow}>
-                  <Text style={styles.emptyIcon}>“ ”</Text>
-                  <View style={styles.emptyCopy}>
-                    <Text style={styles.emptyTitle}>{t("Your crew may have invented that one.")}</Text>
-                    <Text style={styles.emptyHint}>{t("Try the proper name, another spelling, or one word from the phrase.")}</Text>
-                  </View>
-                </View>
-                {SHOW_WORD_SUGGESTIONS && <Pressable accessibilityRole="button" onPress={() => suggestWord(query)} style={styles.emptySuggestButton}>
-                  <Text style={styles.emptySuggestText}>{language === "es" ? "Sugerir esta palabra" : "Suggest this word"}</Text>
-                </Pressable>}
-              </View>
-            )}
-          </View>
-        ) : (
+        {!isSearching && filter === "all" && (
           <>
             <Pressable
               accessibilityHint={t("Opens {{term}}", { term: dailyEntry.term })}
@@ -210,45 +220,72 @@ export default function TradeTalkScreen() {
               </View>
             </Pressable>
 
-            {favoriteEntries.length && filter !== "favorites" ? (
+            {favoriteEntries.length ? (
               <EntrySection entries={favoriteEntries} eyebrow={t("YOUR TOOLBELT")} onOpen={openEntry} title={t("Favorites")} favoriteIds={favoriteIds} />
             ) : null}
 
             {recentEntries.length ? (
               <EntrySection entries={recentEntries} eyebrow={t("PICK UP WHERE YOU LEFT OFF")} onOpen={openEntry} title={t("Recent")} favoriteIds={favoriteIds} />
             ) : null}
-
-            <View style={styles.sectionRow}>
-              <Text accessibilityRole="header" style={styles.sectionTitle}>{language === "es" ? "Explora el diccionario" : "Explore the dictionary"}</Text>
-              <Text style={styles.entryCount}>{t("{{count}} TERMS", { count: TRADE_TALK_ENTRIES.length })}</Text>
-            </View>
-            <ScrollView
-              contentContainerStyle={styles.filterRow}
-              horizontal
-              showsHorizontalScrollIndicator={false}
+          </>
+        )}
+        <View style={styles.sectionRow}>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>
+            {isSearching ? t("Best matches") : (language === "es" ? "Explora el diccionario" : "Explore the dictionary")}
+          </Text>
+          <Text accessibilityLiveRegion="polite" style={styles.resultCount}>
+            {isSearching ? t("{{count}} FOUND", { count: browseEntries.length })
+              : browseEntries.length === 1 ? t("1 TERM") : t("{{count}} TERMS", { count: browseEntries.length })}
+          </Text>
+        </View>
+        <ScrollView
+          ref={filters}
+          contentContainerStyle={styles.filterRow}
+          horizontal
+          keyboardShouldPersistTaps="handled"
+          showsHorizontalScrollIndicator={false}
+        >
+          {FILTERS.map(option => (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected: filter === option.id }}
+              aria-pressed={filter === option.id}
+              key={option.id}
+              onPress={() => changeFilter(option.id)}
+              style={({ pressed }) => [
+                styles.filterChip,
+                filter === option.id && styles.filterChipSelected,
+                pressed && styles.pressed,
+              ]}
             >
-              {FILTERS.map((option) => (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: filter === option.id }}
-                  key={option.id}
-                  onPress={() => {
-                    pulse();
-                    setFilter(option.id);
-                  }}
-                  style={({ pressed }) => [
-                    styles.filterChip,
-                    filter === option.id && styles.filterChipSelected,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Text style={[styles.filterChipText, filter === option.id && styles.filterChipTextSelected]}>{t(option.label)}</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-            {filter === "favorites" && !browseEntries.length ? <Text style={styles.emptyHint}>{t("Open a term and tap Save favorite to keep it here.")}</Text> : null}
-            <EntryList entries={browseEntries} favoriteIds={favoriteIds} onOpen={openEntry} />
-
+              <Text style={[styles.filterChipText, filter === option.id && styles.filterChipTextSelected]}>{t(option.label)}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+        <EntryList entries={browseEntries} favoriteIds={favoriteIds} onOpen={openEntry} />
+        {!browseEntries.length && isSearching && (
+          <View style={styles.emptyCard}>
+            <View style={styles.emptyTopRow}>
+              <Text style={styles.emptyIcon}>“ ”</Text>
+              <View style={styles.emptyCopy}>
+                <Text style={styles.emptyTitle}>{filter === "all" ? t("Your crew may have invented that one.") : t("No matches in this filter")}</Text>
+                <Text style={styles.emptyHint}>{t("Try the proper name, another spelling, or one word from the phrase.")}</Text>
+              </View>
+            </View>
+            {filter !== "all" && (
+              <Pressable accessibilityRole="button" onPress={() => changeFilter("all")} style={styles.emptySuggestButton}>
+                <Text style={styles.emptySuggestText}>{t("Search all terms")}</Text>
+              </Pressable>
+            )}
+            {SHOW_WORD_SUGGESTIONS && <Pressable accessibilityRole="button" onPress={() => suggestWord(query)} style={styles.emptySuggestButton}>
+              <Text style={styles.emptySuggestText}>{language === "es" ? "Sugerir esta palabra" : "Suggest this word"}</Text>
+            </Pressable>}
+          </View>
+        )}
+        {!isSearching && (
+          <>
+            {filter === "favorites" && !browseEntries.length && canSave &&
+              <Text style={styles.emptyHint}>{t("Open a term and tap the star to save it here.")}</Text>}
             <View style={styles.communityNote}>
               <Text style={styles.communityIcon}>“ ”</Text>
               <View style={styles.communityCopy}>
@@ -259,11 +296,13 @@ export default function TradeTalkScreen() {
             {language === "es" ? <Text style={styles.languageNote}>{t("English slang names are kept as heard on U.S. jobsites. Spanish descriptions use standard terms; your crew may use others.")}</Text> : null}
           </>
         )}
-      </ScrollView>}
+      </ScrollView>
 
       <EntrySheet
         entry={selectedEntry}
         favorite={selectedEntry ? favoriteIds.includes(selectedEntry.id) : false}
+        canSave={canSave}
+        status={!stored.ready || stored.error ? storageStatus : null}
         onClose={() => setSelectedEntry(null)}
         onToggleFavorite={() => selectedEntry && toggleFavorite(selectedEntry.id)}
       />
@@ -276,6 +315,7 @@ function TermSearch({ query, onChange }: { query: string; onChange: (text: strin
   const styles = useStyles();
   const { t } = useI18n();
   const { theme: { colors } } = useAppTheme();
+  const { width, fontScale } = useWindowDimensions();
   const [focused, setFocused] = useState(false);
 
   return (
@@ -290,7 +330,7 @@ function TermSearch({ query, onChange }: { query: string; onChange: (text: strin
           onBlur={() => setFocused(false)}
           onChangeText={onChange}
           onSubmitEditing={() => Keyboard.dismiss()}
-          placeholder={t("Try “battleship” or “1900 box”")}
+          placeholder={width < 480 || fontScale > 1.15 ? t("Try “1900 box”") : t("Try “battleship” or “1900 box”")}
           placeholderTextColor={colors.textMuted}
           returnKeyType="search"
           style={styles.searchInput}
@@ -351,7 +391,7 @@ function EntryRow({ entry, favorite, onPress, first }: { entry: TradeTalkEntry; 
   return (
     <Pressable
       testID={`trade-entry-${entry.id}`}
-      accessibilityLabel={display.term}
+      accessibilityLabel={favorite ? t("{{term}}, favorite", { term: display.term }) : display.term}
       accessibilityHint={t("Opens the definition for {{term}}", { term: display.term })}
       accessibilityRole="button"
       onPress={onPress}
@@ -380,17 +420,24 @@ function KindBadge({ kind }: { kind: TradeTalkKind }) {
   );
 }
 
-function EntrySheet({ entry, favorite, onClose, onToggleFavorite }: { entry: TradeTalkEntry | null; favorite: boolean; onClose: () => void; onToggleFavorite: () => void }) {
+function EntrySheet({ entry, favorite, canSave, status, onClose, onToggleFavorite }: {
+  entry: TradeTalkEntry | null;
+  favorite: boolean;
+  canSave: boolean;
+  status: React.ReactNode;
+  onClose: () => void;
+  onToggleFavorite: () => void;
+}) {
   const styles = useStyles();
   const { t, language } = useI18n();
   const display = entry ? localizeTradeTalkEntry(entry, language) : null;
 
   return (
-    <Modal animationType="slide" onRequestClose={onClose} transparent visible={entry !== null}>
+    <Modal accessibilityLabel={display?.term} animationType="slide" onRequestClose={onClose} transparent visible={entry !== null}>
       <SafeAreaProvider>
         <SafeAreaView edges={["top", "bottom"]} style={styles.modalSafe}>
-          <Pressable style={styles.modalScrim} onPress={onClose} feedback="none" />
-          <View style={styles.sheet}>
+          <View aria-hidden style={styles.modalScrim} onStartShouldSetResponder={() => true} onResponderRelease={onClose} />
+          <View accessibilityViewIsModal style={styles.sheet}>
             <View style={styles.sheetHandle} />
             {entry && display ? (
               <>
@@ -399,15 +446,18 @@ function EntrySheet({ entry, favorite, onClose, onToggleFavorite }: { entry: Tra
                   <Pressable
                     accessibilityLabel={favorite ? t("Remove from favorites") : t("Add to favorites")}
                     accessibilityRole="button"
-                    accessibilityState={{ selected: favorite }}
+                    accessibilityState={{ selected: favorite, disabled: !canSave }}
+                    aria-pressed={favorite}
+                    disabled={!canSave}
                     onPress={onToggleFavorite}
-                    style={[styles.sheetFavorite, favorite && styles.sheetFavoriteSelected]}
+                    style={[styles.sheetFavorite, favorite && styles.sheetFavoriteSelected, !canSave && styles.disabled]}
                   ><FavoriteIcon filled={favorite} size={23} /></Pressable>
                   <Pressable accessibilityRole="button" onPress={onClose} style={styles.doneButton}>
                     <Text style={styles.doneButtonText}>{t("Done")}</Text>
                   </Pressable>
                 </View>
-                <ScrollView contentContainerStyle={styles.sheetContent} showsVerticalScrollIndicator={false}>
+                <ScrollView key={entry.id} contentContainerStyle={styles.sheetContent} showsVerticalScrollIndicator={false}>
+                  {status}
                   <Text accessibilityRole="header" style={styles.sheetTitle}>{display.term}</Text>
                   {display.officialName ? (
                     <View style={styles.officialCard}>

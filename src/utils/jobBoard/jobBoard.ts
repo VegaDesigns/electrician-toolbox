@@ -105,6 +105,83 @@ export function dateKeyFromChoice(choice: "none" | "today" | "tomorrow", now = n
   return localDateKey(date);
 }
 
+function checkBoard(condition: unknown): asserts condition {
+  if (!condition) throw new Error("Invalid saved board");
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function nonblank(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function timestamp(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(new Date(value).getTime());
+}
+
+function quantity(value: unknown) {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 99999;
+}
+
+// Each collection is edited by ID. Reject ambiguous rows before rendering or restoring.
+function boardRows(value: unknown): Record<string, unknown>[] {
+  checkBoard(Array.isArray(value));
+  const ids = new Set<string>();
+  for (const row of value) {
+    checkBoard(isRecord(row) && nonblank(row.id) && !ids.has(row.id));
+    ids.add(row.id);
+  }
+  return value;
+}
+
+function decodeDueDate(item: Record<string, unknown>, updatedAt: number): string | null {
+  if (item.dueOn === null) return null;
+  if (item.dueOn === undefined) {
+    if (item.due === undefined || item.due === "none") return null;
+    checkBoard(item.due === "today" || item.due === "tomorrow");
+    // Legacy relative dates belong to the last edit, independent of the day we open the board.
+    return dateKeyFromChoice(item.due, new Date(updatedAt));
+  }
+  checkBoard(typeof item.dueOn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.dueOn));
+  const [year, month, day] = item.dueOn.split("-").map(Number);
+  checkBoard(localDateKey(new Date(year, month - 1, day)) === item.dueOn);
+  return item.dueOn;
+}
+
+/** Apply the same validation to local reads and the retained section of a backup. */
+export function decodeJobBoard(value: unknown): JobBoardData {
+  checkBoard(isRecord(value));
+  const jobs = boardRows(value.jobs);
+  const jobIds = new Set<string>();
+  for (const job of jobs) {
+    checkBoard(nonblank(job.id) && nonblank(job.name) && timestamp(job.createdAt));
+    jobIds.add(job.id);
+  }
+  const items = boardRows(value.items).map(item => {
+    checkBoard(typeof item.kind === "string" && Object.hasOwn(KIND_LABELS, item.kind));
+    checkBoard(item.status === "open" || item.status === "done");
+    checkBoard(item.priority === "low" || item.priority === "normal" || item.priority === "high");
+    checkBoard(nonblank(item.title) && typeof item.location === "string" && typeof item.notes === "string");
+    checkBoard(item.waitingOn === undefined || typeof item.waitingOn === "string");
+    checkBoard(item.jobId === null || (nonblank(item.jobId) && jobIds.has(item.jobId)));
+    checkBoard(item.estimateMinutes === null || (typeof item.estimateMinutes === "number" && Number.isFinite(item.estimateMinutes) && item.estimateMinutes >= 0));
+    checkBoard(quantity(item.quantity) && nonblank(item.unit));
+    checkBoard(timestamp(item.createdAt) && timestamp(item.updatedAt) && (item.completedAt === null || timestamp(item.completedAt)));
+    for (const line of boardRows(item.checklist)) {
+      checkBoard(nonblank(line.label) && typeof line.done === "boolean");
+    }
+    for (const line of boardRows(item.materials)) {
+      checkBoard(nonblank(line.name) && quantity(line.quantity) && nonblank(line.unit) && typeof line.collected === "boolean");
+    }
+    const migrated: Record<string, unknown> = { ...item, dueOn: decodeDueDate(item, item.updatedAt) };
+    delete migrated.due;
+    return migrated;
+  });
+  return { jobs, items } as JobBoardData;
+}
+
 export function dueChoice(dueOn: string | null, now = new Date()): "none" | "today" | "tomorrow" | "other" {
   if (!dueOn) return "none";
   if (dueOn === dateKeyFromChoice("today", now)) return "today";
